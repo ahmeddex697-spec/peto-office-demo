@@ -249,6 +249,71 @@ archRoot.add(box(25.4, 0.34, 0.12, archDark, 0, 4.86, 9.4));
 archRoot.add(box(25.4, 0.34, 0.12, archDark, 0, 4.86, -15.2));
 for (const x of [-11.9, 11.9]) for (const z of [-14, -8, -2, 4]) archRoot.add(box(0.55, 5.1, 0.55, archDark, x, 2.55, z));
 archRoot.add(box(26, 0.07, 0.04, archLine, 0, 3.55, -9.97));
+
+// ---------------------------------------------------------------- the ceiling light carries state
+// One line of light in the ceiling runs the length of the room and ends at a lamp over the review
+// corner. While a request waits on a decision the line and the lamp burn amber and the floor under
+// the corner takes an amber pool; with nothing waiting they are dark fittings. It is the same
+// pending_approval the counters and the chips read: lighting that says where the decision is.
+const DECISION = { on: null, line: null, globe: null, screen: null, screenMat: null };
+// Two faces for the decision screen: the request that is waiting, and the quiet screen.
+function decisionScreenFace(pending) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 144;
+  const g = c.getContext('2d');
+  g.direction = 'rtl';
+  g.textAlign = 'center';
+  g.font = '600 19px ' + AR_FONT;
+  if (pending) {
+    g.fillStyle = '#120d06'; g.fillRect(0, 0, 256, 144);
+    g.fillStyle = '#fcc603'; g.fillRect(0, 0, 256, 30);
+    g.fillStyle = '#120d06'; g.fillText('قرار مطلوب', 128, 22);
+    g.fillStyle = 'rgba(240,246,255,0.78)'; g.fillRect(24, 46, 208, 9);
+    g.fillStyle = 'rgba(240,246,255,0.55)'; g.fillRect(48, 64, 184, 8);
+    g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(24, 86, 208, 14);
+    g.fillStyle = '#f88603'; g.fillRect(24, 86, 132, 14);
+    g.fillStyle = '#fcc603'; g.font = '600 17px ' + AR_FONT;
+    g.fillText('بانتظار قرارك', 128, 128);
+  } else {
+    g.fillStyle = '#0b0f14'; g.fillRect(0, 0, 256, 144);
+    g.fillStyle = 'rgba(140,160,185,0.20)'; g.fillRect(24, 52, 208, 7);
+    g.fillStyle = 'rgba(140,160,185,0.14)'; g.fillRect(48, 68, 184, 6);
+    g.fillStyle = 'rgba(140,160,185,0.35)'; g.font = '500 16px ' + AR_FONT;
+    g.fillText('مفيش طلب معلق', 128, 112);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+DECISION.faces = { pending: decisionScreenFace(true), quiet: decisionScreenFace(false) };
+DECISION.screenMat = new THREE.MeshBasicMaterial({ map: DECISION.faces.quiet });
+const decisionLineMat = new THREE.MeshBasicMaterial({ color: 0x1b2029 });
+const decisionGlobeMat = new THREE.MeshStandardMaterial({ color: 0x2a2e37, roughness: 0.4, metalness: 0.1, emissive: 0x000000, emissiveIntensity: 1 });
+DECISION.line = box(0.07, 0.022, 10.6, decisionLineMat, -1.35, 4.72, -0.9);
+DECISION.line.castShadow = false; DECISION.line.receiveShadow = false;
+DECISION.line.userData.keep = true;
+archRoot.add(DECISION.line);
+const decisionRod = box(0.018, 0.82, 0.018, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), -1.35, 4.62, 4.35);
+decisionRod.userData.keep = true;
+archRoot.add(decisionRod);
+DECISION.globe = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 14), decisionGlobeMat);
+DECISION.globe.position.set(-1.35, 4.14, 4.35);
+DECISION.globe.userData.keep = true;
+archRoot.add(DECISION.globe);
+
+function setDecisionLight(on) {
+  if (DECISION.on === on) return;
+  DECISION.on = on;
+  if (DECISION.screen) {
+    DECISION.screenMat.map = on ? DECISION.faces.pending : DECISION.faces.quiet;
+    DECISION.screenMat.needsUpdate = true;
+  }
+  decisionLineMat.color.setHex(on ? 0xfcc603 : 0x1b2029);
+  decisionGlobeMat.color.setHex(on ? 0xffd68a : 0x2a2e37);
+  decisionGlobeMat.emissive.setHex(on ? 0xfcc603 : 0x000000);
+  decisionGlobeMat.emissiveIntensity = on ? 2.6 : 1;
+  bakeFloorLighting(on);
+}
 mergeDeskMeshes(archRoot);
 archRoot.children.forEach((c) => { c.userData.keep = true; });
 scene.add(archRoot);
@@ -310,7 +375,7 @@ const sign = new THREE.Mesh(
   new THREE.PlaneGeometry(4.6, 1.72),
   new THREE.MeshBasicMaterial({ map: signTexture(), transparent: true })
 );
-sign.position.set(0.2, 2.6, -9.72);
+sign.position.set(0.2, 3.05, -9.72);
 scene.add(sign);
 
 
@@ -925,17 +990,19 @@ function makeDesk(emp, index, pos, rotY) {
   })();
 
   const mon = new THREE.Group();
-  mon.position.set(-0.54, 0, -0.02);
-  mon.rotation.y = -0.9;
+  mon.position.set(-0.58, 0, -0.04);
+  // the screen turns to the person sitting at the desk, not to the camera: you look at your own
+  // monitor. Turned round and set a little lower, so the person reads over the top of it.
+  mon.rotation.y = Math.PI - 0.62;
   const standBase = box(0.26, 0.02, 0.18, M.metal, 0, 0.77, 0);
-  const stand = box(0.05, 0.2, 0.05, M.metal, 0, 0.87, 0);
-  const frame = box(0.88, 0.52, 0.03, M.dark, 0, 1.13, 0);
+  const stand = box(0.05, 0.15, 0.05, M.metal, 0, 0.845, 0);
+  const frame = box(0.86, 0.46, 0.03, M.dark, 0, 1.05, 0);
   mon.add(standBase, stand, frame);
 
   const tex = screenTexture(emp);
   drawScreen(tex, emp);
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.48), new THREE.MeshBasicMaterial({ map: tex }));
-  screen.position.set(0, 1.13, 0.018);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.42), new THREE.MeshBasicMaterial({ map: tex }));
+  screen.position.set(0, 1.05, 0.018);
   screen.userData.keep = true;
   mon.add(screen);
 
@@ -1079,6 +1146,47 @@ function addWalker() {
     }, undefined, (e) => console.warn('walker: character failed', e));
   }, undefined, (e) => console.warn('walker: clip failed', e));
 }
+// ---------------------------------------------------------------- the meeting, in progress
+// A room with a table and nobody in it reads as an empty box. Two of the rigs sit at the table,
+// one on each side, so the room reads as a meeting from the eye camera.
+const MEETING_PEOPLE = [
+  { file: 'analyst.glb', seat: 'sit_chair_m.glb', dx: -0.35, dz: -0.98, yaw: 0, shade: 0x3C414B },
+  { file: 'editor.glb', seat: 'sit_chair_m.glb', dx: 0.62, dz: -0.98, yaw: 0, shade: 0x4A505C },
+  { file: 'dev.glb', seat: 'sit_desk_f.glb', dx: 0.4, dz: 0.98, yaw: Math.PI, shade: 0x2E323A }
+];
+function addMeetingPeople() {
+  const u = (f) => (f.startsWith('/') ? f : './models/' + f);
+  for (const spec of MEETING_PEOPLE) {
+    gltfLoader.load(u(spec.file), (gltf) => {
+      const root = gltf.scene;
+      const bbox = new THREE.Box3().setFromObject(root);
+      const h = bbox.max.y - bbox.min.y;
+      if (h > 3.2 || (h > 0 && h < 0.6)) root.scale.multiplyScalar(1.72 / h);
+      bbox.setFromObject(root);
+      root.position.y -= bbox.min.y;
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true; o.receiveShadow = true;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) if (m && /(^|_)body/i.test(m.name || '')) paintUniformSlot(o, m, spec.shade);
+      });
+      const g = new THREE.Group();
+      g.add(root);
+      g.position.set(MEETING.x + spec.dx, 0, MEETING.z + spec.dz);
+      g.rotation.y = spec.yaw;
+      scene.add(g);
+      const clip = SEAT_CLIPS[spec.seat];
+      if (clip) {
+        const mixer = new THREE.AnimationMixer(root);
+        const action = mixer.clipAction(clip.clone());
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        action.play();
+        mixers.push(mixer);
+      }
+    }, undefined, () => console.warn('meeting rig failed', spec.file));
+  }
+}
+
 function updateWalker(dt) {
   const g = WALKER.group;
   if (!g) return;
@@ -1544,15 +1652,16 @@ const ZONES = [
 // PETO palette, pulled down to a floor tint so it never fights the charcoal room.
 const ZONE_TINT = [0x3a332b, 0x2b3140, 0x37342a, 0x2f333a];   // orange, blue, yellow, neutral
 const ZONE_STRIPE = [0xa8672a, 0x41639a, 0x94832c, 0x4a5260];
-const MEETING = { x: -5.6, z: -17.4, w: 8.4, d: 5.2 };
+// The meeting room is a room on the floor, not a plan behind the back wall: glass walls, a long
+// table, chairs and a screen, to the right of the centre aisle and in the home view.
+const MEETING = { x: 0, z: -7.2, w: 3.0, d: 3.0, h: 2.12 };
 const PLAY = { x: 5.6, z: -17.4, w: 7.6, d: 5.2 };
 const MEETING_CHAIRS = (() => {
   const out = [];
-  const tw = 4.2;
-  for (let i = 0; i < 4; i++) {
-    const dx = -tw / 2 + 0.6 + i * ((tw - 1.2) / 3);
-    out.push({ x: MEETING.x + dx, z: MEETING.z - 1.35, ry: 0 });
-    out.push({ x: MEETING.x + dx, z: MEETING.z + 1.35, ry: Math.PI });
+  // three a side, tucked to the table that is actually in the room
+  for (const dx of [-0.78, 0.05, 0.85]) {
+    out.push({ x: MEETING.x + dx, z: MEETING.z + 0.92, ry: Math.PI });
+    out.push({ x: MEETING.x + dx, z: MEETING.z - 0.92, ry: 0 });
   }
   return out;
 })();
@@ -1574,8 +1683,8 @@ const LAYOUT = [
   { x: -1.8, z: -3.7, ry: 0, zone: 0 },     // design, aisle
   { x: 1.8, z: -3.7, ry: 0, zone: 1 },      // engineering, aisle
   { x: 3.4, z: -3.7, ry: 0, zone: 1 },      // engineering, inner
-  { x: -2.4, z: -8.3, ry: 0, zone: 2 },     // content
-  { x: 2.4, z: -8.3, ry: 0, zone: 3 }       // operations
+  { x: -2.9, z: -8.3, ry: 0, zone: 2 },     // content: stepped out from behind the front row,
+  { x: 2.9, z: -8.3, ry: 0, zone: 3 }       // operations: so both read as whole people at 390
 ];
 // Every other slot is architecture, never a desk: growth stations and archive racks.
 const EMPTY_SPOTS = ZONE_SLOTS.filter((sp) => !LAYOUT.some((l) => Math.hypot(l.x - sp.x, l.z - sp.z) < 1.55));
@@ -1613,7 +1722,7 @@ function buildFloorPlan() {
   })();
   const tileMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: tileTex });
   tileMat.polygonOffset = true; tileMat.polygonOffsetFactor = -1; tileMat.polygonOffsetUnits = -1;
-  const tile = (w, d, x, z, hex) => {
+  const tile = (w, d, x, z, hex, y = 0.004) => {
     const g = new THREE.PlaneGeometry(w, d);
     const c = new THREE.Color(hex);
     const n = g.attributes.position.count;
@@ -1622,7 +1731,7 @@ function buildFloorPlan() {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const m = new THREE.Mesh(g, tileMat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(x, 0.004, z);
+    m.position.set(x, y, z);
     m.receiveShadow = true;
     deskRoot.add(m);
   };
@@ -1659,7 +1768,7 @@ function buildFloorPlan() {
   deskRoot.add(kerbMesh);
   const meetPlate = new THREE.MeshLambertMaterial({ color: 0x313c4e });
   const playPlate = new THREE.MeshLambertMaterial({ color: 0x40331f });
-  tile(MEETING.w, MEETING.d, MEETING.x, MEETING.z, 0x3d4a5f);
+  tile(MEETING.w + 0.7, MEETING.d + 0.7, MEETING.x, MEETING.z, 0x3d4a5f, 0.009);
   tile(PLAY.w, PLAY.d, PLAY.x, PLAY.z, 0x50402a);
   // corridors run the length of the building and touch every zone edge
   flat(3.0, 25.0, 0, -8.0, walk);
@@ -1670,8 +1779,8 @@ function buildFloorPlan() {
   buildZoneCluster(8.0, -9.4, true);
   // the far meeting room and the play corner sit behind the back wall: the eye-level home view
   // cannot see them, so they are not drawn there. The overhead view still gets them.
+  buildMeetingRoomInFrame();
   farRooms = new THREE.Group();
-  buildMeetingRoomBox(farRooms);
   buildPlayCorner(farRooms);
   mergeDeskMeshes(farRooms);
   farRooms.children.forEach((c) => { c.userData.keep = true; });
@@ -1683,8 +1792,9 @@ function buildFloorPlan() {
 // contact pads at 14 and 20 mm: four near-coplanar transparent layers in one depth range, which
 // is what shivered and broke into cut patches. They are painted into the slab now. One texture,
 // zero extra geometry, and the floor cannot z-fight with itself.
-function bakeFloorLighting() {
-  if (M.floor.map) return;
+function bakeFloorLighting(pending = false) {
+  if (M.floor.map && M.floor.userData.pending === pending) return;
+  M.floor.userData.pending = pending;
   const W = 1200, H = 880;                       // the slab is 60 x 44 m: 20 px per metre
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -1708,6 +1818,11 @@ function bakeFloorLighting() {
     blob(sp.x, sp.z + 0.05, 1.9, 1.5, [[0, 'rgba(0,0,0,0.72)'], [0.45, 'rgba(0,0,0,0.34)'], [1, 'rgba(0,0,0,0)']]);
     blob(sp.x + 0.30, sp.z + 0.04, 2.6, 2.0, [[0, 'rgba(255,255,255,0.26)'], [0.42, 'rgba(238,244,255,0.10)'], [1, 'rgba(226,236,255,0)']]);
   }
+  // a decision waiting at the review corner paints an amber pool under it: the light that says
+  // where to look, baked into the same slab, so it costs no geometry and cannot z-fight
+  if (pending) {
+    blob(-1.35, 4.35, 4.6, 3.8, [[0, 'rgba(252,198,3,0.34)'], [0.42, 'rgba(248,134,3,0.14)'], [1, 'rgba(248,134,3,0)']]);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -1726,9 +1841,12 @@ function buildReviewCorner() {
   for (const [dx, dz] of [[-0.66, -0.3], [0.66, -0.3], [-0.66, 0.3], [0.66, 0.3]]) {
     g.add(box(0.06, 0.72, 0.06, M.metal, dx, 0.36, dz));
   }
-  // one screen, amber: a decision is waiting here, and nothing is decided
+  // the decision screen: it carries the request that is waiting, and goes quiet when none is
   g.add(box(0.72, 0.44, 0.03, M.dark, 0, 1.06, -0.22));
-  g.add(box(0.64, 0.36, 0.02, amber, 0, 1.06, -0.20));
+  DECISION.screen = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.34), DECISION.screenMat);
+  DECISION.screen.position.set(0, 1.06, -0.203);
+  DECISION.screen.userData.keep = true;
+  g.add(DECISION.screen);
   g.add(box(0.05, 0.16, 0.05, M.metal, 0, 0.85, -0.22));
   // the chair in front is empty: nobody is working here yet
   buildChair(g, -0.10, 0.88, Math.PI + 0.42, 0.86);
@@ -1838,23 +1956,94 @@ function buildPartitions() {
   deskRoot.add(mm);
 }
 
-// A meeting room you can read from above: a framed glass box with a long table and eight chairs.
-function buildMeetingRoomBox(into = deskRoot) {
+// The meeting room, in the frame: a glass box you could walk into. The door is an opening on the
+// aisle side, facing the camera; inside are the long table, the chairs and a screen on the far
+// wall. Same furniture language as the desks, so it reads as part of the floor.
+function buildMeetingRoomInFrame() {
   const { x, z, w, d } = MEETING;
-  const H = 2.5;
-  const wall = (cx, cz, ww, dd) => {
-    into.add(box(ww, H, dd, M.glass, cx, H / 2, cz));
-    into.add(box(ww + 0.06, 0.07, dd + 0.06, M.metal, cx, H, cz));
-    into.add(box(ww + 0.06, 0.07, dd + 0.06, M.metal, cx, 0.035, cz));
+  const H = MEETING.h;
+  const W2 = w / 2, D2 = d / 2;
+  const g = new THREE.Group();
+
+  // glass: three walls and a front wall broken by a door
+  const addGlass = (gw, gd, gx, gz) => {
+    const m = box(gw, H, gd, M.glass, gx, H / 2, gz);
+    m.castShadow = false; m.receiveShadow = false;
+    g.add(m);
   };
-  wall(x, z - d / 2, w, 0.05);
-  wall(x, z + d / 2, w, 0.05);
-  wall(x - w / 2, z, 0.05, d);
-  wall(x + w / 2, z, 0.05, d);
-  into.add(box(4.2, 0.07, 1.4, M.deskTop, x, 0.74, z));
-  into.add(box(0.08, 0.72, 1.1, M.metal, x - 1.7, 0.36, z));
-  into.add(box(0.08, 0.72, 1.1, M.metal, x + 1.7, 0.36, z));
-  into.add(box(4.0, 0.02, 1.2, M.dark, x, 0.69, z));
+  addGlass(w, 0.05, 0, -D2);
+  addGlass(0.05, d, -W2, 0);
+  addGlass(0.05, d, W2, 0);
+  const dx = -W2 + 1.30, dw = 1.05;
+  const lw = dx - dw / 2 + W2;
+  const rw = W2 - (dx + dw / 2);
+  addGlass(lw, 0.05, -W2 + lw / 2, D2);
+  addGlass(rw, 0.05, dx + dw / 2 + rw / 2, D2);
+
+  // metal frame: posts, the two door jambs, a top rail and a bottom rail
+  const post = (px, pz) => g.add(box(0.08, H, 0.08, M.metal, px, H / 2, pz));
+  for (const sx of [-W2, W2]) for (const sz of [-D2, D2]) post(sx, sz);
+  for (const mx of [-W2 / 2, 0, W2 / 2]) post(mx, -D2);
+  post(-W2, 0); post(W2, 0);
+  post(dx - dw / 2, D2); post(dx + dw / 2, D2);
+  for (const [rw2, rd2, rx2, rz2] of [[w + 0.08, 0.1, 0, -D2], [w + 0.08, 0.1, 0, D2], [0.1, d, -W2, 0], [0.1, d, W2, 0]]) {
+    g.add(box(rw2, 0.09, rd2, M.metal, rx2, H, rz2));
+    g.add(box(rw2, 0.07, rd2, M.metal, rx2, 0.045, rz2));
+  }
+  g.add(box(dw + 0.18, 0.1, 0.1, M.metal, dx, 2.18, D2));      // door head
+  g.add(box(dw, 0.05, 0.24, M.metal, dx, 0.035, D2));          // threshold
+
+  // the room floor sits above the corridor tint: a room has its own surface
+  const rf = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, d - 0.08),
+    new THREE.MeshLambertMaterial({ color: 0x232b36 }));
+  rf.rotation.x = -Math.PI / 2;
+  rf.position.y = 0.032;
+  rf.receiveShadow = true;
+  g.add(rf);
+
+  // the long table: a dark top, two column legs, a stretcher
+  g.add(box(2.2, 0.08, 1.05, M.deskTop, 0, 0.735, 0));
+  g.add(box(2.0, 0.03, 0.9, M.dark, 0, 0.685, 0));
+  for (const lx of [-0.8, 0.8]) {
+    g.add(box(0.12, 0.66, 0.66, M.metal, lx, 0.33, 0));
+    g.add(box(0.16, 0.04, 0.84, M.metal, lx, 0.02, 0));
+  }
+  g.add(box(1.44, 0.06, 0.1, M.metal, 0, 0.22, 0));
+
+  // a screen on the far wall, and two light bars in the ceiling of the room
+  g.add(box(1.52, 0.88, 0.06, M.dark, 0.52, 1.42, -D2 + 0.08));
+  g.add(box(1.38, 0.74, 0.02, new THREE.MeshBasicMaterial({ color: 0x1e3550 }), 0.52, 1.42, -D2 + 0.12));
+  const barMat = new THREE.MeshBasicMaterial({ color: 0xf2f7ff });
+  for (const bx of [-0.9, 0.9]) g.add(box(1.0, 0.05, 0.16, barMat, bx, H - 0.09, 0));
+
+  // a board on the far wall, beside the screen
+  g.add(box(0.86, 0.66, 0.05, M.metal, -0.92, 1.38, -D2 + 0.06));
+  g.add(box(0.74, 0.54, 0.02, new THREE.MeshStandardMaterial({ color: 0xcfd6de, roughness: 0.9 }), -0.92, 1.38, -D2 + 0.10));
+
+  // a plant in the near corner: the one thing that reads as "a room" at this distance
+  const px0 = -W2 + 0.6, pz0 = D2 - 0.65;
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.42, 14), M.pot);
+  pot.position.set(px0, 0.21, pz0);
+  g.add(pot);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.9, 8), M.leaf);
+  stem.position.set(px0, 0.8, pz0);
+  g.add(stem);
+  for (let i = 0; i < 4; i++) {
+    const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34 - i * 0.03, 0), M.leaf);
+    leaf.position.set(px0 + Math.cos(i * 2.1) * 0.2, 1.28 + i * 0.16, pz0 + Math.sin(i * 2.1) * 0.2);
+    leaf.scale.set(1, 0.72, 1);
+    g.add(leaf);
+  }
+
+  // what a room has on its table: a laptop and a stack of sheets
+  g.add(box(0.34, 0.02, 0.24, M.dark, -0.62, 0.79, 0.12));
+  g.add(box(0.34, 0.24, 0.015, M.dark, -0.62, 0.9, 0.0));
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0x8e8a80, roughness: 0.95 });
+  for (let i = 0; i < 3; i++) g.add(box(0.3, 0.005, 0.22, paperMat, 0.82, 0.78 + i * 0.006, 0.16));
+
+  mergeDeskMeshes(g);
+  g.position.set(x, 0, z);
+  deskRoot.add(g);
 }
 
 // A play corner that reads instantly: ping-pong table, net, two paddles, a console on the wall.
@@ -2202,7 +2391,12 @@ function buildZoneTags() {
 }
 
 function updateZoneTags() {
+  // a department name belongs where a sign hangs. At eye level a name at ankle height reads as a
+  // mistake, and a hanging sign for four departments in a 390 px frame collides with the people,
+  // so the names live in the plan view only.
+  const planView = camera.position.y > 3.2;
   for (const z of zoneAnchors) {
+    if (!planView) { z.el.style.opacity = '0'; continue; }
     const v = z.pos.clone().applyMatrix4(camera.matrixWorldInverse);
     const behind = v.z > -0.2;
     v.applyMatrix4(camera.projectionMatrix);
@@ -2269,7 +2463,9 @@ function layoutTags() {
   const H = window.innerHeight;
   const offFrame = (x, y) => x < -30 || x > W + 30 || y < -30 || y > H + 30;
 
+  const planView = camera.position.y > 3.2;
   for (const z of zoneAnchors) {
+    if (!planView) { z.el.style.opacity = '0'; continue; }
     tagCamSpace.copy(z.pos).applyMatrix4(camera.matrixWorldInverse);
     if (tagCamSpace.z > -0.6) { z.el.style.opacity = '0'; continue; }
     tagPoint.copy(z.pos).project(camera);
@@ -2601,6 +2797,9 @@ function applyState(state, first) {
       counts[key] = (counts[key] || 0) + 1;
     });
   }
+  // the ceiling light reads the same pending_approval the counters read
+  const decisionWaiting = (counts.awaiting_approval || 0) > 0 || employees.some((e) => e.pending_approval === true);
+  setDecisionLight(decisionWaiting);
   countsEl.innerHTML = '';
   [['working', 'شغال'], ['awaiting_approval', 'محتاج قرار'], ['done', 'خلص']].forEach(([k, label]) => {
     const el = document.createElement('div');
@@ -2924,13 +3123,13 @@ function buildMobileStrip() {
 
 document.getElementById('refreshBtn').addEventListener('click', () => sync(false));
 
-loadManifest().then(preloadSeats).then(addWalker).then(() => sync(true)).then(() => {
+loadManifest().then(preloadSeats).then(addWalker).then(addMeetingPeople).then(() => sync(true)).then(() => {
   animate();
   setInterval(() => sync(false), 6000);
 });
 
 // debug hook for screenshots
-window.__peto = { controls, scene, camera, renderer, ceiling, archRoot, focusEmployee, goHome, get mixers() { return mixers; },
+window.__peto = { controls, scene, camera, renderer, ceiling, archRoot, focusEmployee, goHome, get mixers() { return mixers; }, get decisionWaiting() { return DECISION.on; }, setDecisionLight,
   // headless proof hook: step every mixer by a fixed amount and redraw, so a frame pair
   // does not depend on requestAnimationFrame being un-throttled
   advance(seconds) {
