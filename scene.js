@@ -67,7 +67,7 @@ const camera = new THREE.PerspectiveCamera(window.innerWidth <= 720 ? 58 : 44, w
 function homeView() {
   const w = window.innerWidth, h = window.innerHeight;
   // eye level: the faces have to read, not the tops of heads
-  if (w <= 720) return { pos: new THREE.Vector3(-4.60, 1.64, 7.2), target: new THREE.Vector3(-6.90, 1.05, -2.4) };
+  if (w <= 720) return { pos: new THREE.Vector3(-6.85, 1.64, 6.6), target: new THREE.Vector3(-6.85, 1.12, -6.0) };
   return { pos: new THREE.Vector3(-2.80, 1.66, 7.05), target: new THREE.Vector3(0.45, 0.98, -0.5) };
 }
 let HOME_POS = homeView().pos;
@@ -1927,6 +1927,8 @@ function buildZoneTags() {
     el.className = 'zonetag';
     el.textContent = item.text;
     tagLayer.appendChild(el);
+    el.dataset.w = String(el.offsetWidth);
+    el.dataset.h = String(el.offsetHeight);
     zoneAnchors.push({ el, pos: new THREE.Vector3(item.x, item.y, item.z) });
   });
 }
@@ -1952,6 +1954,8 @@ function buildTags(employees) {
     el.className = 'nametag';
     el.textContent = emp.display_name || emp.name || '';
     tagLayer.appendChild(el);
+    el.dataset.w = String(el.offsetWidth);
+    el.dataset.h = String(el.offsetHeight);
     tagEls.set(emp.employee_id, el);
   });
 }
@@ -1970,17 +1974,6 @@ function updateChips() {
     const x = (v.x * 0.5 + 0.5) * window.innerWidth;
     const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
 
-    // the name tag rides above the head in every mode, the public snapshot included
-    const tag = tagEls.get(desk.emp.employee_id);
-    if (tag) {
-      if (behind) {
-        tag.style.opacity = '0';
-      } else {
-        tag.style.opacity = '1';
-        tag.style.transform = `translate3d(${x.toFixed(1)}px,${(y - 10).toFixed(1)}px,0) translate(-50%,-100%)`;
-      }
-    }
-
     const el = chipEls.get(desk.emp.employee_id);
     if (!el) continue;
     el.style.left = `${x}px`;
@@ -1991,6 +1984,67 @@ function updateChips() {
     el.classList.toggle('sel', sel);
     el.style.opacity = show ? '1' : '0';
     el.style.pointerEvents = show ? 'auto' : 'none';
+  }
+}
+
+// ---------------------------------------------------------------- label layout
+// Every label goes through one pass, nearest first: a label that would sit on top of one
+// already placed is hidden instead, and a label whose anchor is behind the camera or off the
+// frame is hidden. Two labels are never drawn on top of each other, at any camera angle.
+const placedBoxes = [];
+const tagCamSpace = new THREE.Vector3();
+const tagPoint = new THREE.Vector3();
+function layoutTags() {
+  placedBoxes.length = 0;
+  const items = [];
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const offFrame = (x, y) => x < -30 || x > W + 30 || y < -30 || y > H + 30;
+
+  for (const z of zoneAnchors) {
+    tagCamSpace.copy(z.pos).applyMatrix4(camera.matrixWorldInverse);
+    if (tagCamSpace.z > -0.6) { z.el.style.opacity = '0'; continue; }
+    tagPoint.copy(z.pos).project(camera);
+    const x = (tagPoint.x * 0.5 + 0.5) * W;
+    const y = (-tagPoint.y * 0.5 + 0.5) * H;
+    if (offFrame(x, y)) { z.el.style.opacity = '0'; continue; }
+    items.push({ el: z.el, x, y, depth: -tagCamSpace.z, rank: 0, centre: true });
+  }
+
+  for (const desk of DESKS) {
+    const tag = tagEls.get(desk.emp.employee_id);
+    if (!tag) continue;
+    const anchor = desk.headAnchor || desk.person.head;
+    anchor.getWorldPosition(headWorld);
+    tagPoint.copy(headWorld);
+    tagPoint.y += desk.headAnchor ? 0.02 : 0.26;
+    tagCamSpace.copy(tagPoint).applyMatrix4(camera.matrixWorldInverse);
+    if (tagCamSpace.z > -0.2) { tag.style.opacity = '0'; continue; }
+    tagPoint.project(camera);
+    const x = (tagPoint.x * 0.5 + 0.5) * W;
+    const y = (-tagPoint.y * 0.5 + 0.5) * H;
+    if (offFrame(x, y)) { tag.style.opacity = '0'; continue; }
+    items.push({ el: tag, x, y: y - 10, depth: -tagCamSpace.z, rank: 1, centre: false });
+  }
+
+  // people before zones, then nearest first: the label that matters most keeps its place
+  items.sort((a, b) => (b.rank - a.rank) || (a.depth - b.depth));
+  const PAD = 2;
+  for (const it of items) {
+    const w = parseFloat(it.el.dataset.w) || it.el.offsetWidth || 60;
+    const h = parseFloat(it.el.dataset.h) || it.el.offsetHeight || 18;
+    const box = it.centre
+      ? { l: it.x - w / 2, r: it.x + w / 2, t: it.y - h / 2, b: it.y + h / 2 }
+      : { l: it.x - w / 2, r: it.x + w / 2, t: it.y - h, b: it.y };
+    let clash = false;
+    for (const o of placedBoxes) {
+      if (box.l - PAD < o.r && box.r + PAD > o.l && box.t - PAD < o.b && box.b + PAD > o.t) { clash = true; break; }
+    }
+    if (clash) { it.el.style.opacity = '0'; continue; }
+    placedBoxes.push(box);
+    it.el.style.opacity = it.rank ? '1' : '0.92';
+    const tr = it.centre ? 'translate(-50%,-50%)' : 'translate(-50%,-100%)';
+    it.el.style.transform = `translate3d(${it.x.toFixed(1)}px,${it.y.toFixed(1)}px,0) ${tr}`;
   }
 }
 
@@ -2546,7 +2600,7 @@ function animate() {
   pos.needsUpdate = true;
 
   updateChips();
-  updateZoneTags();
+  layoutTags();
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
