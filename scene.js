@@ -1230,6 +1230,49 @@ function handSpanReport(root, deskGroup) {
   return hands.map((h) => { h.getWorldPosition(v); if (deskGroup) deskGroup.worldToLocal(v); return 'y' + v.y.toFixed(2) + '/z' + v.z.toFixed(2); }).join(',');
 }
 
+// One PETO uniform for all six, with the skin left alone. The garment slot covers the whole
+// outfit AND the hands, so one flat colour turns the staff into mannequins. Each vertex is
+// classified once, at load, by sampling the slot's own texture at that vertex's UV: skin texels
+// take one fixed tone from a constant, everything else takes the uniform charcoal. The map is
+// then dropped and the result rides in a vertex-colour attribute: no texture cost, no shader
+// patch, no per-employee value.
+const UNIFORM_CHARCOAL = [0.040, 0.046, 0.056];   // linear
+const UNIFORM_SKIN = [0.44, 0.27, 0.19];          // linear, one tone for everyone
+
+function paintUniformSlot(mesh, mat) {
+  const g = mesh.geometry;
+  const pos = g.attributes.position;
+  if (!pos) return;
+  // Skin is decided by the rig, not by colour: a vertex is skin if it is skinned to a hand or
+  // wrist bone. Warm trousers and cream thobes stay charcoal; only the hands change.
+  const skinBones = new Set();
+  if (mesh.isSkinnedMesh && mesh.skeleton && mesh.skeleton.bones) {
+    mesh.skeleton.bones.forEach((b, i) => { if (/hand|wrist/i.test(b.name || '')) skinBones.add(i); });
+  }
+  const si = g.attributes.skinIndex;
+  const sw = g.attributes.skinWeight;
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    let skin = false;
+    if (si && sw && skinBones.size) {
+      for (let k = 0; k < 4; k++) {
+        const bi = si.getComponent(i, k);
+        const w = sw.getComponent(i, k);
+        if (skinBones.has(bi) && w > 0.45) { skin = true; break; }
+      }
+    }
+    const c3 = skin ? UNIFORM_SKIN : UNIFORM_CHARCOAL;
+    col[i * 3] = c3[0]; col[i * 3 + 1] = c3[1]; col[i * 3 + 2] = c3[2];
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  mat.map = null;
+  mat.vertexColors = true;
+  mat.color = new THREE.Color(0xffffff);
+  mat.roughness = 0.95;
+  mat.metalness = 0.0;
+  mat.needsUpdate = true;
+}
+
 let modelsPending = 0;
 function modelSettled() {
   modelsPending -= 1;
@@ -1277,13 +1320,7 @@ function attachModel(desk) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (/(^|_)body/i.test(m.name || '')) {
-          // the garment slot covers the whole outfit, and multiplying a bright texture by a dark
-          // colour still let a white thobe read as cream next to a dark jacket. Dropping the map
-          // makes all six exactly one charcoal, which is what "one uniform" means.
-          m.map = null;
-          m.color = new THREE.Color(0x353a43);
-          m.roughness = 0.95;
-          m.metalness = 0.0;
+          paintUniformSlot(o, m);
         }
       }
     });
@@ -2029,7 +2066,7 @@ function applyState(state, first) {
       drawScreen(desk.screenTex, desk.emp);
       const col = STATE_COLOR[desk.emp.state] || 0x7a8494;
       desk.ringMat.color.setHex(col);
-      desk.glow.color.setHex(col);
+      if (desk.glow.color) desk.glow.color.setHex(col);   // glow is a plain marker, not a light
       const chip = chipEls.get(desk.emp.employee_id);
       if (chip) {
         chip.querySelector('.st').textContent = STATE_AR[desk.emp.state] || desk.emp.state;
