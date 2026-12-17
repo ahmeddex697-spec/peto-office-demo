@@ -1604,7 +1604,7 @@ function bakeFloorLighting() {
     ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   };
-  for (const sp of ZONE_SLOTS) {
+  for (const sp of LAYOUT) {
     blob(sp.x, sp.z - 0.1, 2.7, 2.0, [[0, 'rgba(0,0,0,0.50)'], [0.55, 'rgba(0,0,0,0.20)'], [1, 'rgba(0,0,0,0)']]);
     blob(sp.x, sp.z + 0.05, 1.9, 1.5, [[0, 'rgba(0,0,0,0.72)'], [0.45, 'rgba(0,0,0,0.34)'], [1, 'rgba(0,0,0,0)']]);
     blob(sp.x + 0.30, sp.z + 0.04, 2.6, 2.0, [[0, 'rgba(255,255,255,0.26)'], [0.42, 'rgba(238,244,255,0.10)'], [1, 'rgba(226,236,255,0)']]);
@@ -1684,38 +1684,58 @@ function buildPlayCorner() {
 // InstancedMesh per geometry+material, so the whole dressing costs a handful of draw calls.
 
 function buildEmptyDesks() {
-  const parts = [];
-  const add = (w, h, d, mat, x, y, z) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.translate(x, y, z);
-    parts.push({ mat, g });
-  };
-  add(1.62, 0.06, 0.85, M.deskTop, 0, 0.74, 0);
-  for (const sx of [-0.72, 0.72]) for (const sz of [-0.32, 0.32]) add(0.075, 0.72, 0.075, M.metal, sx, 0.36, sz);
-  add(0.26, 0.02, 0.18, M.metal, -0.54, 0.77, -0.02);
-  add(0.05, 0.2, 0.05, M.metal, -0.54, 0.87, -0.02);
-  add(0.88, 0.52, 0.03, M.dark, -0.54, 1.13, -0.02);
+  // Lo's note: eighteen empty desks read as a gap, and four equal departments read as one
+  // subdivided office. The six real desks stay; the other slots become architecture: low growth
+  // stations, archive shelving, and one small nook. Nothing here is lit or a work surface, so
+  // the light and the eye stay on the six people.
+  const STATION = { h: 0.42, w: 1.34, d: 0.74 };     // same footprint as a desk, less than half its height
+  const plinth = new THREE.MeshLambertMaterial({ color: 0x171b22 });
+  const cap = new THREE.MeshLambertMaterial({ color: 0x20252e });
 
-  const byMat = new Map();
-  for (const p of parts) {
-    if (!byMat.has(p.mat)) byMat.set(p.mat, []);
-    byMat.get(p.mat).push(p.g);
-  }
+  // one nook, in the corner of the operations zone: a low table and two stools, nothing else
+  const NOOK = { x: 9.2, z: -12.6 };
+
+  const bodyGeo = new THREE.BoxGeometry(STATION.w, STATION.h, STATION.d);
+  bodyGeo.translate(0, STATION.h / 2, 0);
+  const capGeo = new THREE.BoxGeometry(STATION.w + 0.04, 0.03, STATION.d + 0.04);
+  capGeo.translate(0, STATION.h + 0.015, 0);
+
+  // nothing in the front row: the near slots stay open floor, so the eye goes to the six desks
+  const slots = EMPTY_SPOTS.filter((sp) => sp.z < -1.2 && Math.hypot(sp.x - NOOK.x, sp.z - NOOK.z) > 2.6);
   const dummy = new THREE.Object3D();
-  for (const [mat, geos] of byMat) {
-    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-    if (!merged) continue;
-    const inst = new THREE.InstancedMesh(merged, mat, EMPTY_SPOTS.length);
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    EMPTY_SPOTS.forEach((sp, i) => {
-      dummy.position.set(sp.x, 0, sp.z);
-      dummy.rotation.set(0, sp.ry, 0);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-    });
-    inst.instanceMatrix.needsUpdate = true;
-    deskRoot.add(inst);
+  const bodies = new THREE.InstancedMesh(bodyGeo, plinth, slots.length);
+  const caps = new THREE.InstancedMesh(capGeo, cap, slots.length);
+  slots.forEach((sp, i) => {
+    dummy.position.set(sp.x, 0, sp.z);
+    dummy.rotation.set(0, sp.ry, 0);
+    dummy.updateMatrix();
+    bodies.setMatrixAt(i, dummy.matrix);
+    caps.setMatrixAt(i, dummy.matrix);
+  });
+  bodies.instanceMatrix.needsUpdate = true;
+  caps.instanceMatrix.needsUpdate = true;
+  bodies.receiveShadow = true; caps.receiveShadow = true;
+  deskRoot.add(bodies, caps);
+
+  // archive shelving along the back wall: dark racks, deeper than they are tall
+  const rackMat = new THREE.MeshLambertMaterial({ color: 0x191d24 });
+  const shelfMat = new THREE.MeshLambertMaterial({ color: 0x141821 });
+  const racks = [-9.4, -6.4, -3.4, 3.4];
+  for (const rx of racks) {
+    deskRoot.add(box(0.9, 1.15, 0.42, rackMat, rx, 0.575, -9.55));
+    for (let k = 0; k < 3; k += 1) deskRoot.add(box(0.84, 0.03, 0.36, shelfMat, rx, 0.28 + k * 0.32, -9.55));
+  }
+
+  // the nook: one round table, two stools
+  deskRoot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.04, 20), cap)
+    .translateX(NOOK.x).translateY(0.62).translateZ(NOOK.z));
+  deskRoot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.6, 10), plinth)
+    .translateX(NOOK.x).translateY(0.31).translateZ(NOOK.z));
+  for (const [dx, dz] of [[-0.72, 0.1], [0.72, -0.1]]) {
+    deskRoot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 14), cap)
+      .translateX(NOOK.x + dx).translateY(0.44).translateZ(NOOK.z + dz));
+    deskRoot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.42, 8), plinth)
+      .translateX(NOOK.x + dx).translateY(0.22).translateZ(NOOK.z + dz));
   }
 }
 
@@ -1766,7 +1786,7 @@ async function dressChairs() {
     x: d.group.position.x - 0.56 * Math.sin(d.group.rotation.y),
     z: d.group.position.z - 0.56 * Math.cos(d.group.rotation.y),
     ry: d.group.rotation.y
-  })).concat(EMPTY_SPOTS).concat(MEETING_CHAIRS);
+  })).concat(MEETING_CHAIRS);
   const dummy = new THREE.Object3D();
   for (const [mat, geos] of byMat) {
     const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
@@ -1791,7 +1811,7 @@ function dressProps() {
   if (deskRoot.userData.props) return;
   deskRoot.userData.props = true;
 
-  const spots = LAYOUT.map((l) => ({ x: l.x, z: l.z, ry: l.ry })).concat(EMPTY_SPOTS);
+  const spots = LAYOUT.map((l) => ({ x: l.x, z: l.z, ry: l.ry }));
   const dummy = new THREE.Object3D();
 
   const instanced = (geo, mat, list, place, shadow = true) => {
