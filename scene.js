@@ -222,7 +222,7 @@ scene.add(fgChair);
 // a ceiling plane: the top of the frame is a surface, not nothing
 const ceiling = new THREE.Mesh(
   new THREE.PlaneGeometry(60, 44),
-  new THREE.MeshBasicMaterial({ color: 0x2f3742 })   // flat: a ceiling plane, not a lit surface that falls to black
+  new THREE.MeshBasicMaterial({ color: 0x141920 })   // flat: a ceiling plane, not a lit surface that falls to black
 );
 ceiling.rotation.x = Math.PI / 2;
 ceiling.position.y = 5.02;
@@ -240,7 +240,7 @@ scene.add(box(0.4, 6.7, 26, M.wall, 12.4, 3.35, -2));
 // it now - beams, two light lines, side columns and a wash line on the back wall - so the top of
 // the frame is a lit room, not a horizon. All of it merges to one mesh per material.
 const archRoot = new THREE.Group();
-const archDark = new THREE.MeshLambertMaterial({ color: 0x3a414c });
+const archDark = new THREE.MeshLambertMaterial({ color: 0x1c222a });
 const archLine = new THREE.MeshBasicMaterial({ color: 0xc9dcf2 });
 for (let z = -15; z <= 9; z += 3.2) archRoot.add(box(25.6, 0.2, 0.22, archDark, 0, 4.92, z));
 archRoot.add(box(0.16, 0.04, 22, archLine, -4.9, 4.9, -3.4));
@@ -1732,8 +1732,23 @@ function buildReviewCorner() {
   g.add(box(0.05, 0.16, 0.05, M.metal, 0, 0.85, -0.22));
   // the chair in front is empty: nobody is working here yet
   buildChair(g, -0.10, 0.88, Math.PI + 0.42, 0.86);
-  // an amber strip on the floor marks the spot without shouting
-  g.add(box(1.8, 0.012, 0.05, amber, 0, 0.03, -0.56));
+  // work is waiting on this desk: a tray with papers beside the screen
+  g.add(box(0.44, 0.03, 0.3, M.metal, -0.42, 0.775, 0.12));
+  for (const [dx, dz] of [[0.0, 0.0], [0.012, -0.012], [-0.01, 0.008]]) {
+    g.add(box(0.34, 0.006, 0.24, new THREE.MeshStandardMaterial({ color: 0x8e8a80, roughness: 0.95 }), -0.42 + dx, 0.795 + dz, 0.12));
+  }
+  // a floor marking ties the station to its spot
+  const markMat = new THREE.MeshLambertMaterial({ color: 0x232a33 });
+  g.add(box(2.0, 0.012, 0.06, markMat, 0, 0.03, -0.66));
+  g.add(box(2.0, 0.012, 0.06, markMat, 0, 0.03, 1.24));
+  g.add(box(0.06, 0.012, 1.9, markMat, -0.98, 0.03, 0.29));
+  g.add(box(0.06, 0.012, 1.9, markMat, 0.98, 0.03, 0.29));
+  g.add(box(0.34, 0.012, 0.06, amber, 0.83, 0.032, -0.66));
+  // the waiting bench in front of it
+  const benchMat = new THREE.MeshLambertMaterial({ color: 0x141a21 });
+  g.add(box(1.3, 0.07, 0.38, benchMat, 0.1, 0.42, 2.35));
+  for (const dx of [-0.5, 0.7]) g.add(box(0.08, 0.4, 0.3, M.metal, dx, 0.2, 2.35));
+  g.add(box(1.3, 0.05, 0.05, benchMat, 0.1, 0.6, 2.55));
   g.position.set(RC.x, 0, RC.z);
   g.rotation.y = 0;
   mergeDeskMeshes(g);
