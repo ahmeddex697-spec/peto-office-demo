@@ -4,7 +4,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createCompletionWatcher } from './alerts.js';
@@ -62,7 +61,7 @@ scene.fog = new THREE.FogExp2(0x07080c, 0.038);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-if ('environmentIntensity' in scene) scene.environmentIntensity = 0.3;
+if ('environmentIntensity' in scene) scene.environmentIntensity = 0.45;
 
 const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 200);
 function homeView() {
@@ -89,41 +88,31 @@ controls.autoRotateSpeed = 0.22;
 controls.update();
 
 // ---------------------------------------------------------------- lights
-RectAreaLightUniformsLib.init();
+// Mobile budget: ONE directional key light plus ambient. The two RectAreaLights (LTC) and the
+// second spot are gone: LTC is the most expensive fragment path in three and every pixel of the
+// room paid for it. The key stays warm so the desk edges still catch the orange he approved.
+scene.add(new THREE.HemisphereLight(0x74839c, 0x0b0d12, 0.85));
 
-scene.add(new THREE.HemisphereLight(0x5f6c86, 0x080a0f, 0.28));
-
-const key = new THREE.SpotLight(0xffb070, 760, 36, 0.95, 0.55, 1.8);
+const key = new THREE.DirectionalLight(0xffb070, 3.6);
 key.position.set(-6.6, 7.2, 5.4);
-key.target.position.set(-1.0, 1.0, 0.2);
+key.target.position.set(0.2, 0.9, -0.2);
 key.castShadow = true;
 key.shadow.mapSize.set(1024, 1024);
-key.shadow.bias = -0.0006;
-key.shadow.radius = 3;
+key.shadow.bias = -0.0007;
+key.shadow.radius = 2;
+const shadowCam = key.shadow.camera;
+shadowCam.left = -12; shadowCam.right = 12; shadowCam.top = 10; shadowCam.bottom = -9;
+shadowCam.near = 0.5; shadowCam.far = 26;
+shadowCam.updateProjectionMatrix();
 scene.add(key, key.target);
-
-const key2 = new THREE.SpotLight(0xffc48c, 300, 32, 0.85, 0.6, 1.8);
-key2.position.set(6.4, 6.4, 4.8);
-key2.target.position.set(2.2, 1.0, 0.3);
-scene.add(key2, key2.target);
-
-
-// soft front light so faces read at phone size
-const frontFill = new THREE.RectAreaLight(0xa8c4ff, 6.5, 11, 2.6);
-frontFill.position.set(0, 2.4, 7.2);
-frontFill.lookAt(0, 1.1, 0);
-scene.add(frontFill);
-
-const ceilA = new THREE.RectAreaLight(0xfff0d8, 5.5, 9, 0.5);
-ceilA.position.set(-1.5, 4.15, -2.4);
-ceilA.rotation.x = -Math.PI / 2;
-scene.add(ceilA);
 
 // ---------------------------------------------------------------- materials
 const M = {
-  floor: new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 0.95, metalness: 0.04 }),
-  wall: new THREE.MeshStandardMaterial({ color: 0x080a0e, roughness: 0.97, metalness: 0.02 }),
-  slat: new THREE.MeshStandardMaterial({ color: 0x0a0c11, roughness: 0.92 }),
+  // the three big diffuse surfaces are Lambert: they cover most of the screen and gain nothing
+  // from a PBR shader. Standard stays where the material actually has to catch light.
+  floor: new THREE.MeshLambertMaterial({ color: 0x05070a }),
+  wall: new THREE.MeshLambertMaterial({ color: 0x080a0e }),
+  slat: new THREE.MeshLambertMaterial({ color: 0x0a0c11 }),
   deskTop: new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.42, metalness: 0.12 }),
   metal: new THREE.MeshStandardMaterial({ color: 0x2a2e37, roughness: 0.42, metalness: 0.85 }),
   dark: new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.62, metalness: 0.2 }),
@@ -847,7 +836,16 @@ function makeDesk(emp, index, pos, rotY) {
   const topG = new THREE.Group();
   g.add(topG);
   const DH = 0.77;                       // default desk surface
-  topG.add(box(1.62, 0.06, 0.85, M.deskTop, 0, 0.74, 0));
+  // a real desk, not a slab: a thinner top with an overhang, a chamfered edge under it, a cable
+  // screen and a tray. Every piece is a box and they merge by material, so the draw count does
+  // not move; the legs keep their exact height because raiseDesk stretches them.
+  topG.add(box(1.62, 0.045, 0.86, M.deskTop, 0, 0.7475, 0));
+  topG.add(box(1.64, 0.016, 0.88, M.metal, 0, 0.722, 0));            // chamfered edge under the top
+  topG.add(box(1.44, 0.30, 0.024, M.dark, 0, 0.54, -0.36));          // cable screen at the back
+  topG.add(box(1.24, 0.05, 0.14, M.metal, 0, 0.665, -0.26));         // cable tray
+  const grommet = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.012, 10), M.metal);
+  grommet.position.set(0.44, 0.772, -0.24);
+  topG.add(grommet);
   // four legs + apron so the desk reads as furniture, not a floating slab
   for (const sx of [-0.72, 0.72]) for (const sz of [-0.32, 0.32]) {
     const leg = box(0.075, 0.72, 0.075, M.metal, sx, 0.36, sz);
@@ -869,10 +867,10 @@ function makeDesk(emp, index, pos, rotY) {
     }
     return makeDesk._shadow;
   })();
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.7, 2.0),
-    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 1.9 })
-  );
+  if (!makeDesk._shadowMat) {
+    makeDesk._shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 1.9 });
+  }
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.0), makeDesk._shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.set(0, 0.014, -0.1);
   shadow.userData.keep = true;
@@ -893,10 +891,10 @@ function makeDesk(emp, index, pos, rotY) {
     makeDesk._contact = new THREE.CanvasTexture(c);
     return makeDesk._contact;
   })();
-  const contact = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.9, 1.5),
-    new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false, opacity: 1.15 })
-  );
+  if (!makeDesk._contactMat) {
+    makeDesk._contactMat = new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false, opacity: 1.15 });
+  }
+  const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.5), makeDesk._contactMat);
   contact.rotation.x = -Math.PI / 2;
   contact.position.set(0, 0.02, 0.05);
   contact.userData.keep = true;
@@ -923,11 +921,13 @@ function makeDesk(emp, index, pos, rotY) {
   topG.add(mon);
 
   topG.add(box(0.42, 0.02, 0.15, M.dark, 0.02, 0.78, 0.3));
-  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.1, 14), new THREE.MeshStandardMaterial({ color: 0xd9d4c8, roughness: 0.5 }));
+  if (!makeDesk._mugMat) makeDesk._mugMat = new THREE.MeshStandardMaterial({ color: 0xd9d4c8, roughness: 0.5 });
+  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.1, 14), makeDesk._mugMat);
   mug.position.set(-0.68, 0.82, 0.24);
   mug.castShadow = true;
   topG.add(mug);
-  topG.add(box(0.3, 0.015, 0.22, new THREE.MeshStandardMaterial({ color: 0xd7cfbf, roughness: 0.85 }), 0.62, 0.77, 0.2));
+  if (!makeDesk._paperMat) makeDesk._paperMat = new THREE.MeshStandardMaterial({ color: 0xd7cfbf, roughness: 0.85 });
+  topG.add(box(0.3, 0.015, 0.22, makeDesk._paperMat, 0.62, 0.77, 0.2));
 
   if (index === 3) {
     const band = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.012, 8, 20, Math.PI), M.dark);
@@ -1230,10 +1230,19 @@ function handSpanReport(root, deskGroup) {
   return hands.map((h) => { h.getWorldPosition(v); if (deskGroup) deskGroup.worldToLocal(v); return 'y' + v.y.toFixed(2) + '/z' + v.z.toFixed(2); }).join(',');
 }
 
+let modelsPending = 0;
+function modelSettled() {
+  modelsPending -= 1;
+  // the merge bakes world transforms, so it waits for the last rig to be seated and the desks
+  // to have reached their final height
+  if (modelsPending <= 0) setTimeout(() => mergeStatics(), 60);
+}
+
 function attachModel(desk) {
   const spec = modelSpec(desk.emp, desk.index);
   if (!spec) return;
   const url = spec.file;
+  modelsPending += 1;
   gltfLoader.load(url, (gltf) => {
     const root = gltf.scene;
     const reported = [];
@@ -1243,6 +1252,7 @@ function attachModel(desk) {
     // a file that loads but carries nothing keeps the procedural stand-in: never an empty desk
     if (!root.children.length || !isFinite(height) || height < 0.05) {
       console.warn('model empty, keeping stand-in:', url, 'height', height);
+      modelSettled();
       return;
     }
     // guard rail: a rig exported in centimetres (or a stray 0.01 scale) gets normalised
@@ -1259,6 +1269,20 @@ function attachModel(desk) {
     if (typeof spec.z === 'number') root.position.z += spec.z;
     if (typeof spec.yaw === 'number') root.rotation.y += spec.yaw;
     root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    // One PETO uniform for all six. The outfit primitives are multiplied down to charcoal and
+    // lose their shine; head, hair and glasses keep their own texture so faces still read. No
+    // geometry is added and no material is duplicated, so this costs nothing at draw time.
+    root.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (/(^|_)body/i.test(m.name || '')) {
+          m.color = new THREE.Color(0x3f444e);   // charcoal over the original fabric texture
+          m.roughness = 0.94;
+          m.metalness = 0.0;
+        }
+      }
+    });
     desk.person.group.visible = false;
     desk.group.add(root);
     root.updateWorldMatrix(true, true);
@@ -1344,10 +1368,71 @@ function attachModel(desk) {
 
     desk.modelRoot = root;
     desk.modelPose = pose;
+    // name tag anchor: the top of the rig's own bounding box, so it never depends on what a
+    // given rig calls its head bone
+    const headTop = new THREE.Box3().setFromObject(root);
+    desk.headAnchor = new THREE.Object3D();
+    desk.headAnchor.position.set(0, headTop.max.y - root.position.y * 0, 0);
+    desk.headAnchor.position.y = headTop.max.y;
+    desk.headAnchor.position.x = (headTop.min.x + headTop.max.x) / 2;
+    desk.headAnchor.position.z = (headTop.min.z + headTop.max.z) / 2;
+    scene.add(desk.headAnchor);
+    // typing: the two forearms plus the spine, nudged a few hundredths of a radian while the
+    // state is working. Bones only, no geometry and no clip of its own, so it is free.
+    const forearms = bones(root, /forearm|lowerarm/i).slice(0, 2);
+    desk.typeBones = {
+      fore: forearms,
+      spine: firstBone(root, /spine/i),
+      phase: desk.index * 1.7
+    };
     console.info('[model]', desk.emp.name, url.split('/').pop(), pose, reported.join(' | '));
+    modelSettled();
   }, undefined, (err) => {
     console.warn('model failed, keeping stand-in:', url, err && err.message);
+    modelSettled();
   });
+}
+
+// ---------------------------------------------------------------- static merge
+// Everything that never moves again after the models are seated gets merged by material: one
+// draw call per material for the whole room instead of one per prop. Skinned rigs, instanced
+// dressing and anything with userData.keep stay on their own.
+let mergedStatics = false;
+function mergeStatics() {
+  if (mergedStatics) return 0;
+  mergedStatics = true;
+  scene.updateMatrixWorld(true);
+  const visibleChain = (o) => { let p = o; while (p) { if (p.visible === false) return false; p = p.parent; } return true; };
+  const groups = new Map();
+  const drop = [];
+  scene.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh) return;
+    if (o.userData.keep || !visibleChain(o)) return;
+    const mat = o.material;
+    if (!mat || Array.isArray(mat)) return;
+    const attrs = Object.keys(o.geometry.attributes).sort().join(',');
+    const key = mat.uuid + '|' + attrs + '|' + (o.geometry.index ? 'i' : 'n');
+    if (!groups.has(key)) groups.set(key, { mat, geos: [], cast: false });
+    const g = o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    const rec = groups.get(key);
+    rec.geos.push(g);
+    if (o.castShadow) rec.cast = true;
+    drop.push(o);
+  });
+  for (const o of drop) if (o.parent) o.parent.remove(o);
+  let added = 0;
+  for (const { mat, geos, cast } of groups.values()) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    scene.add(m);
+    added += 1;
+  }
+  console.info('[merge] ' + drop.length + ' static meshes -> ' + added + ' draws');
+  return added;
 }
 
 // ---------------------------------------------------------------- layout
@@ -1421,10 +1506,11 @@ function buildEmptyDesks() {
 // A CC0 office chair under every desk. The staffed six get a clone, the fourteen empty desks get
 // one InstancedMesh per chair material.
 let chairProto = null;
+const CHAIR_LITE = './assets/chairs/modern_arm_chair_01_lite.gltf';   // 1.8k tris, was 8.9k
 function loadChairProto() {
   if (chairProto) return Promise.resolve(chairProto);
   return new Promise((resolve) => {
-    new GLTFLoader().load('./assets/chairs/modern_arm_chair_01_1k.gltf', (gltf) => {
+    new GLTFLoader().load(CHAIR_LITE, (gltf) => {
       const root = gltf.scene;
       root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       const b1 = new THREE.Box3().setFromObject(root);
@@ -1439,17 +1525,17 @@ function loadChairProto() {
   });
 }
 
+let chairsDressed = false;
 async function dressChairs() {
+  if (chairsDressed) return;
+  chairsDressed = true;
   const proto = await loadChairProto();
   if (!proto) return;
-  for (const desk of DESKS) {
-    if (desk.chair) desk.chair.visible = false;
-    const c = proto.clone(true);
-    c.position.set(0, 0, -0.56);
-    desk.group.add(c);
-    desk.chairModel = c;
-  }
+  for (const desk of DESKS) if (desk.chair) desk.chair.visible = false;
 
+  // all twenty chairs are one InstancedMesh per chair material: 2 draw calls instead of 14.
+  // The six staffed ones sit at the desk's own local (0,0,-0.56), so their world spot comes
+  // from the desk transform instead of a per-desk clone.
   proto.updateMatrixWorld(true);
   const byMat = new Map();
   proto.traverse((o) => {
@@ -1459,15 +1545,20 @@ async function dressChairs() {
     if (!byMat.has(o.material)) byMat.set(o.material, []);
     byMat.get(o.material).push(g);
   });
+  const spots = DESKS.map((d) => ({
+    x: d.group.position.x - 0.56 * Math.sin(d.group.rotation.y),
+    z: d.group.position.z - 0.56 * Math.cos(d.group.rotation.y),
+    ry: d.group.rotation.y
+  })).concat(EMPTY_SPOTS);
   const dummy = new THREE.Object3D();
   for (const [mat, geos] of byMat) {
     const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
     if (!merged) continue;
-    const inst = new THREE.InstancedMesh(merged, mat, EMPTY_SPOTS.length);
+    const inst = new THREE.InstancedMesh(merged, mat, spots.length);
     inst.castShadow = true;
     inst.receiveShadow = true;
-    EMPTY_SPOTS.forEach((sp, i) => {
-      dummy.position.set(sp.x, 0, sp.z - 0.56);
+    spots.forEach((sp, i) => {
+      dummy.position.set(sp.x, 0, sp.z);
       dummy.rotation.set(0, sp.ry, 0);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -1533,6 +1624,37 @@ function dressProps() {
   instanced(leafGeo, M.leaf, plants, (d, sp) => { d.position.set(sp.x, 0.62, sp.z); d.rotation.set(0, 0, 0); d.scale.set(1, 1.35, 1); });
   dummy.scale.set(1, 1, 1);
 
+  // the warm pool of light each desk lamp throws on its own top: baked into one additive plane
+  // per desk, one InstancedMesh for all twenty. This is what replaces the two RectAreaLights the
+  // mobile budget could not afford, and it keeps the orange edge glowing.
+  const poolTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    const g2 = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    g2.addColorStop(0, 'rgba(255,196,128,0.95)');
+    g2.addColorStop(0.42, 'rgba(255,168,88,0.42)');
+    g2.addColorStop(1, 'rgba(255,150,60,0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, 128, 128);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.42
+  });
+  const poolGeo = new THREE.PlaneGeometry(2.6, 2.0);
+  const pool = new THREE.InstancedMesh(poolGeo, poolMat, spots.length);
+  spots.forEach((sp, i) => {
+    dummy.position.set(sp.x + 0.30, 0.7735, sp.z + 0.04);
+    dummy.rotation.set(-Math.PI / 2, 0, sp.ry);
+    dummy.updateMatrix();
+    pool.setMatrixAt(i, dummy.matrix);
+  });
+  pool.instanceMatrix.needsUpdate = true;
+  deskRoot.add(pool);
+
   // a shelf wall on the right
   const shelfMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6, metalness: 0.3 });
   for (const y of [1.5, 2.1, 2.7]) {
@@ -1568,6 +1690,7 @@ const headWorld = new THREE.Vector3();
 function buildChips(employees) {
   chipsEl.innerHTML = '';
   chipEls.clear();
+  buildTags(employees);
   if (PUBLIC_MODE) { chipsEl.style.display = 'none'; return; }
   employees.forEach((emp) => {
     const el = document.createElement('div');
@@ -1581,17 +1704,51 @@ function buildChips(employees) {
   });
 }
 
+// ---------------------------------------------------------------- name tags (DOM, billboarded)
+// A name above every head, readable at 390 wide. One absolutely-positioned div per employee,
+// moved with a compositor-only transform: no layout, no extra draw call, no blur layer.
+const tagLayer = document.getElementById('nametags');
+const tagEls = new Map();
+function buildTags(employees) {
+  if (!tagLayer) return;
+  tagLayer.innerHTML = '';
+  tagEls.clear();
+  employees.forEach((emp) => {
+    const el = document.createElement('div');
+    el.className = 'nametag';
+    el.textContent = emp.display_name || emp.name || '';
+    tagLayer.appendChild(el);
+    tagEls.set(emp.employee_id, el);
+  });
+}
+
 function updateChips() {
   for (const desk of DESKS) {
-    const el = chipEls.get(desk.emp.employee_id);
-    if (!el) continue;
-    desk.person.head.getWorldPosition(headWorld);
+    // the tag and the chip both hang off the head of whoever is actually seated there
+    const anchor = desk.headAnchor || desk.person.head;
+    anchor.getWorldPosition(headWorld);
     const v = headWorld.clone();
-    v.y += 0.26;
+    v.y += desk.headAnchor ? 0.02 : 0.26;
+    // a point behind the camera projects to a mirrored x/y, so test in camera space first
+    const camSpace = v.clone().applyMatrix4(camera.matrixWorldInverse);
+    const behind = camSpace.z > -0.2;
     v.project(camera);
-    const behind = v.z > 1;
     const x = (v.x * 0.5 + 0.5) * window.innerWidth;
     const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+
+    // the name tag rides above the head in every mode, the public snapshot included
+    const tag = tagEls.get(desk.emp.employee_id);
+    if (tag) {
+      if (behind) {
+        tag.style.opacity = '0';
+      } else {
+        tag.style.opacity = '1';
+        tag.style.transform = `translate3d(${x.toFixed(1)}px,${(y - 10).toFixed(1)}px,0) translate(-50%,-100%)`;
+      }
+    }
+
+    const el = chipEls.get(desk.emp.employee_id);
+    if (!el) continue;
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
     const id = desk.emp.employee_id;
@@ -2116,6 +2273,25 @@ function animate() {
   for (const m of mixers) m.update(dt);
   for (const desk of DESKS) {
     if (desk.person.group.visible) posePerson(desk, t);
+    // hands on the keys: a small forearm/spine motion, applied as a delta over whatever the
+    // clip wrote this frame and taken back off before the next one so it never accumulates
+    if (desk.typeBones) {
+      const tb = desk.typeBones;
+      const k = desk.emp.state === 'working' ? 1 : 0.22;
+      tb.fore.forEach((b, i) => {
+        const prev = b.userData.typo || 0;
+        const off = Math.sin(t * (8.5 + i * 1.7) + tb.phase) * 0.032 * k
+                  + Math.sin(t * (3.1 + i) + tb.phase) * 0.012 * k;
+        b.rotation.x += off - prev;
+        b.userData.typo = off;
+      });
+      if (tb.spine) {
+        const prevS = tb.spine.userData.typo || 0;
+        const offS = Math.sin(t * 2.6 + tb.phase) * 0.010 * k;
+        tb.spine.rotation.x += offS - prevS;
+        tb.spine.userData.typo = offS;
+      }
+    }
     // ring pulse
     const waiting = desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision';
     const target = waiting ? 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.2 + desk.index)) : 0.8;

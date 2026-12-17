@@ -1,7 +1,7 @@
 {
   "mode": "public",
   "snapshot": true,
-  "generated_at": "2026-12-17T20:45:13.134Z",
+  "generated_at": "2026-12-17T21:18:16.153Z",
   "total": 6,
   "counts": {
     "working": 4,
@@ -12,6 +12,7 @@
   "employees": [
     {
       "employee_id": "seat-1",
+      "display_name": "بيتو",
       "desk": 0,
       "state": "public",
       "model": "designer.glb",
@@ -22,6 +23,7 @@
     },
     {
       "employee_id": "seat-2",
+      "display_name": "سيف",
       "desk": 1,
       "state": "public",
       "model": "dev.glb",
@@ -32,6 +34,7 @@
     },
     {
       "employee_id": "seat-3",
+      "display_name": "ليلى",
       "desk": 2,
       "state": "public",
       "model": "analyst.glb",
@@ -42,6 +45,7 @@
     },
     {
       "employee_id": "seat-4",
+      "display_name": "مازن",
       "desk": 3,
       "state": "public",
       "model": "editor.glb",
@@ -52,6 +56,7 @@
     },
     {
       "employee_id": "seat-5",
+      "display_name": "كامي",
       "desk": 4,
       "state": "public",
       "model": "owner.glb",
@@ -62,6 +67,7 @@
     },
     {
       "employee_id": "seat-6",
+      "display_name": "انتكست",
       "desk": 5,
       "state": "public",
       "model": "ops.glb",
