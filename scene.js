@@ -63,12 +63,12 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 if ('environmentIntensity' in scene) scene.environmentIntensity = 0.45;
 
-const camera = new THREE.PerspectiveCamera(window.innerWidth <= 720 ? 64 : 44, window.innerWidth / window.innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(window.innerWidth <= 720 ? 48 : 44, window.innerWidth / window.innerHeight, 0.1, 200);
 function homeView() {
   const w = window.innerWidth, h = window.innerHeight;
   // eye level: the faces have to read, not the tops of heads
   // standing height down the centre aisle: the six desks, the two far zones and the ceiling
-  if (w <= 720) return { pos: new THREE.Vector3(0, 2.50, 10.6), target: new THREE.Vector3(0, 0.95, -6.9) };
+  if (w <= 720) return { pos: new THREE.Vector3(0, 2.45, 15.2), target: new THREE.Vector3(0, 1.00, -7.4) };
   return { pos: new THREE.Vector3(-2.80, 1.66, 7.05), target: new THREE.Vector3(0.45, 0.98, -0.5) };
 }
 let HOME_POS = homeView().pos;
@@ -197,7 +197,7 @@ const rug = new THREE.Mesh(
   new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.98, metalness: 0 })
 );
 rug.rotation.x = -Math.PI / 2;
-rug.rotation.z = -0.19;
+rug.rotation.z = 0;
 rug.position.set(0.5, 0.004, 0.1);
 rug.receiveShadow = true;
 scene.add(rug);
@@ -222,10 +222,10 @@ scene.add(fgChair);
 // a ceiling plane: the top of the frame is a surface, not nothing
 const ceiling = new THREE.Mesh(
   new THREE.PlaneGeometry(60, 44),
-  new THREE.MeshLambertMaterial({ color: 0x31373f })
+  new THREE.MeshBasicMaterial({ color: 0x2f3742 })   // flat: a ceiling plane, not a lit surface that falls to black
 );
 ceiling.rotation.x = Math.PI / 2;
-ceiling.position.y = 5.05;
+ceiling.position.y = 5.02;
 ceiling.receiveShadow = false;
 ceiling.userData.keep = true;   // the view culling toggles it, so the static merge leaves it alone
 scene.add(ceiling);
@@ -240,22 +240,23 @@ scene.add(box(0.4, 6.7, 26, M.wall, 12.4, 3.35, -2));
 // it now - beams, two light lines, side columns and a wash line on the back wall - so the top of
 // the frame is a lit room, not a horizon. All of it merges to one mesh per material.
 const archRoot = new THREE.Group();
-const archDark = new THREE.MeshLambertMaterial({ color: 0x2b313b });
+const archDark = new THREE.MeshLambertMaterial({ color: 0x3a414c });
 const archLine = new THREE.MeshBasicMaterial({ color: 0xc9dcf2 });
-for (let z = -15; z <= 9; z += 3.2) archRoot.add(box(25.6, 0.26, 0.2, archDark, 0, 4.9, z));
-archRoot.add(box(0.16, 0.05, 22, archLine, -4.9, 4.94, -3.4));
-archRoot.add(box(0.16, 0.05, 22, archLine, 4.9, 4.94, -3.4));
+for (let z = -15; z <= 9; z += 3.2) archRoot.add(box(25.6, 0.2, 0.22, archDark, 0, 4.92, z));
+archRoot.add(box(0.16, 0.04, 22, archLine, -4.9, 4.9, -3.4));
+archRoot.add(box(0.16, 0.04, 22, archLine, 4.9, 4.9, -3.4));
+archRoot.add(box(25.4, 0.34, 0.12, archDark, 0, 4.86, 9.4));
+archRoot.add(box(25.4, 0.34, 0.12, archDark, 0, 4.86, -15.2));
 for (const x of [-11.9, 11.9]) for (const z of [-14, -8, -2, 4]) archRoot.add(box(0.55, 5.1, 0.55, archDark, x, 2.55, z));
 archRoot.add(box(26, 0.07, 0.04, archLine, 0, 3.55, -9.97));
 mergeDeskMeshes(archRoot);
 archRoot.children.forEach((c) => { c.userData.keep = true; });
 scene.add(archRoot);
 
-// wall slats for texture
-for (let i = 0; i < 34; i++) {
-  const s = box(0.16, 6.2, 0.1, M.slat, -12 + i * 0.73, 3.15, -9.95);
-  scene.add(s);
-}
+// the back wall is a wall: one solid panel with two shallow reveals, not a comb of slats
+const wallPanel = box(30, 6.2, 0.12, new THREE.MeshLambertMaterial({ color: 0x1c222b }), 0, 3.15, -9.93);
+scene.add(wallPanel);
+for (const y of [1.55, 3.35]) scene.add(box(30, 0.05, 0.14, new THREE.MeshLambertMaterial({ color: 0x0e1218 }), 0, y, -9.88));
 
 // right wall dressing: a wall screen, a shelf and a door, so the room reads as a room
 const wallScreen = box(0.08, 1.75, 3.1, new THREE.MeshStandardMaterial({ color: 0x0e141c, roughness: 0.5, emissive: 0x1b3550, emissiveIntensity: 0.55 }), 9.55, 2.05, -2.6);
@@ -277,10 +278,14 @@ for (const [y, z] of [[1.35, 1.6], [1.95, 1.6]]) scene.add(box(0.45, 0.06, 2.6, 
 for (const [y, z, w] of [[1.45, 0.9, 0.5], [1.45, 1.7, 0.36], [2.05, 1.2, 0.42], [2.05, 2.0, 0.3]]) {
   scene.add(box(0.34, 0.24, w, new THREE.MeshStandardMaterial({ color: 0x3b4250, roughness: 0.7 }), 12.0, y, z));
 }
-// a door on the back wall
-scene.add(box(1.3, 2.35, 0.12, new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.65, metalness: 0.2 }), 5.2, 1.17, -10.0));
-scene.add(box(1.5, 0.1, 0.16, M.metal, 5.2, 2.4, -10.0));
-scene.add(box(0.06, 0.06, 0.12, M.metal, 4.75, 1.1, -9.93));
+// the entrance: a real opening in the back wall - frame, reveal and threshold - not a lane
+const doorMat = new THREE.MeshStandardMaterial({ color: 0x11161d, roughness: 0.85, metalness: 0.1 });
+scene.add(box(1.15, 2.3, 0.1, doorMat, 5.2, 1.15, -10.02));
+scene.add(box(1.42, 0.12, 0.2, M.metal, 5.2, 2.36, -9.96));
+scene.add(box(0.12, 2.36, 0.2, M.metal, 4.52, 1.18, -9.96));
+scene.add(box(0.12, 2.36, 0.2, M.metal, 5.88, 1.18, -9.96));
+scene.add(box(1.5, 0.03, 0.42, new THREE.MeshStandardMaterial({ color: 0x3a424e, roughness: 0.9 }), 5.2, 0.016, -9.72));
+scene.add(box(0.05, 0.05, 0.16, M.metal, 5.7, 1.05, -9.9));
 
 // PETO sign
 function signTexture() {
@@ -847,6 +852,23 @@ function mergeDeskMeshes(container) {
   }
 }
 
+function buildChair(parent, x, z, ry, s = 1) {
+  const chairMat = new THREE.MeshStandardMaterial({ color: 0x151a21, roughness: 0.9, metalness: 0.05 });
+  const g = new THREE.Group();
+  g.add(box(0.52, 0.12, 0.5, chairMat, 0, 0.46, 0));            // solid seat
+  g.add(box(0.5, 0.5, 0.1, chairMat, 0, 0.72, -0.26));          // back
+  g.add(box(0.09, 0.42, 0.09, M.metal, 0, 0.22, 0.16));         // gas post
+  for (const [dx, dz] of [[-0.22, 0.14], [0.22, 0.14], [-0.22, -0.14], [0.22, -0.14]]) {
+    g.add(box(0.05, 0.4, 0.05, M.metal, dx, 0.2, dz));
+  }
+  g.add(box(0.56, 0.04, 0.5, M.metal, 0, 0.02, 0));             // star base
+  g.position.set(x, 0, z);
+  g.rotation.y = ry;
+  g.scale.setScalar(s);
+  parent.add(g);
+  return g;
+}
+
 function makeDesk(emp, index, pos, rotY) {
   const g = new THREE.Group();
   // everything above the frame lives in topG so the desk can be raised to the
@@ -956,10 +978,14 @@ function makeDesk(emp, index, pos, rotY) {
   topG.add(ring);
 
   const chair = new THREE.Group();
-  chair.add(box(0.46, 0.07, 0.44, M.dark, 0, 0.45, -0.34));
-  chair.add(box(0.44, 0.46, 0.06, M.dark, 0, 0.70, -0.56));
-  chair.add(box(0.08, 0.45, 0.08, M.metal, 0, 0.22, -0.34));
-  chair.add(box(0.5, 0.03, 0.4, M.metal, 0, 0.02, -0.34));
+  const chairMat = new THREE.MeshStandardMaterial({ color: 0x262d37, roughness: 0.78, metalness: 0.1 });
+  chair.add(box(0.52, 0.12, 0.5, chairMat, 0, 0.46, -0.34));
+  chair.add(box(0.52, 0.62, 0.12, chairMat, 0, 0.79, -0.58));
+  chair.add(box(0.09, 0.42, 0.09, M.metal, 0, 0.22, -0.34));
+  for (const [dx, dz] of [[-0.22, -0.2], [0.22, -0.2], [-0.22, -0.48], [0.22, -0.48]]) {
+    chair.add(box(0.05, 0.4, 0.05, M.metal, dx, 0.2, dz));
+  }
+  chair.add(box(0.56, 0.04, 0.5, M.metal, 0, 0.02, -0.34));
   g.add(chair);
 
   const person = makePerson(emp, index);
@@ -1516,7 +1542,7 @@ const ZONES = [
   { id: 'operations', name: 'التشغيل', x: 5.6, z: -10.2 }
 ];
 // PETO palette, pulled down to a floor tint so it never fights the charcoal room.
-const ZONE_TINT = [0x3d2b13, 0x202a41, 0x383014, 0x282c34];   // orange, blue, yellow, neutral
+const ZONE_TINT = [0x3a332b, 0x2b3140, 0x37342a, 0x2f333a];   // orange, blue, yellow, neutral
 const ZONE_STRIPE = [0xa8672a, 0x41639a, 0x94832c, 0x4a5260];
 const MEETING = { x: -5.6, z: -17.4, w: 8.4, d: 5.2 };
 const PLAY = { x: 5.6, z: -17.4, w: 7.6, d: 5.2 };
@@ -1569,7 +1595,23 @@ function buildFloorPlan() {
     deskRoot.add(m);
   };
   // one material for every zone tile, colour carried in vertex colours: four tiles, one draw
-  const tileMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const tileTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
+    g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 2;
+    for (let i = 0; i <= 128; i += 32) {
+      g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 128); g.stroke();
+      g.beginPath(); g.moveTo(0, i); g.lineTo(128, i); g.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(5, 4);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const tileMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: tileTex });
   tileMat.polygonOffset = true; tileMat.polygonOffsetFactor = -1; tileMat.polygonOffsetUnits = -1;
   const tile = (w, d, x, z, hex) => {
     const g = new THREE.PlaneGeometry(w, d);
@@ -1586,8 +1628,15 @@ function buildFloorPlan() {
   };
   const stripe = new THREE.MeshLambertMaterial({ color: 0x59606d });
   stripe.polygonOffset = true; stripe.polygonOffsetFactor = -3; stripe.polygonOffsetUnits = -3;
+  const border = new THREE.MeshLambertMaterial({ color: 0x1a1f27 });
+  border.polygonOffset = true; border.polygonOffsetFactor = -2; border.polygonOffsetUnits = -2;
   ZONES.forEach((zn, i) => {
     tile(9.0, 7.0, zn.x, zn.z, ZONE_TINT[i]);
+    // an inset border strip: the plate is framed, not painted on
+    flat(9.0, 0.22, zn.x, zn.z - 3.39, border, 0.026);
+    flat(9.0, 0.22, zn.x, zn.z + 3.39, border, 0.026);
+    flat(0.22, 7.0, zn.x - 4.39, zn.z, border, 0.026);
+    flat(0.22, 7.0, zn.x + 4.39, zn.z, border, 0.026);
     const w = 9.0, d = 7.0;
     flat(w, 0.10, zn.x, zn.z - d / 2, stripe, 0.012);
     flat(w, 0.10, zn.x, zn.z + d / 2, stripe, 0.012);
@@ -1670,10 +1719,10 @@ function bakeFloorLighting() {
 // The review corner: one desk and one screen by the entrance, an empty chair in front of it and a
 // constant amber marker. It reads as work waiting on Peto's decision, never as approved.
 function buildReviewCorner() {
-  const RC = { x: -1.42, z: 2.55 };
+  const RC = { x: -1.35, z: 4.35 };
   const g = new THREE.Group();
   const amber = new THREE.MeshBasicMaterial({ color: 0xb85c04 });
-  g.add(box(1.5, 0.06, 0.8, M.deskTop, 0, 0.74, 0));
+  g.add(box(1.4, 0.06, 0.8, M.deskTop, 0, 0.74, 0));
   for (const [dx, dz] of [[-0.66, -0.3], [0.66, -0.3], [-0.66, 0.3], [0.66, 0.3]]) {
     g.add(box(0.06, 0.72, 0.06, M.metal, dx, 0.36, dz));
   }
@@ -1682,16 +1731,46 @@ function buildReviewCorner() {
   g.add(box(0.64, 0.36, 0.02, amber, 0, 1.06, -0.20));
   g.add(box(0.05, 0.16, 0.05, M.metal, 0, 0.85, -0.22));
   // the chair in front is empty: nobody is working here yet
-  g.add(box(0.44, 0.06, 0.42, M.dark, 0, 0.45, 0.82));
-  g.add(box(0.42, 0.44, 0.05, M.dark, 0, 0.69, 1.02));
-  g.add(box(0.07, 0.44, 0.07, M.metal, 0, 0.22, 0.82));
-  g.add(box(0.48, 0.03, 0.4, M.metal, 0, 0.02, 0.82));
+  buildChair(g, -0.10, 0.88, Math.PI + 0.42, 0.86);
   // an amber strip on the floor marks the spot without shouting
   g.add(box(1.8, 0.012, 0.05, amber, 0, 0.03, -0.56));
   g.position.set(RC.x, 0, RC.z);
-  g.rotation.y = 0.38;
+  g.rotation.y = 0;
   mergeDeskMeshes(g);
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  deskRoot.add(g);
+}
+
+// The entrance path: a lighter floor lane running in from the bottom edge of the frame, with a
+// threshold band, three dashes and a kerb where it meets the room floor. The lower half of the
+// frame is a place to walk in, not a bare plane.
+function buildEntrancePath() {
+  const g = new THREE.Group();
+  const lane = new THREE.MeshLambertMaterial({ color: 0x333a46 });
+  lane.polygonOffset = true; lane.polygonOffsetFactor = -7; lane.polygonOffsetUnits = -7;
+  const mark = new THREE.MeshLambertMaterial({ color: 0x424b59 });
+  mark.polygonOffset = true; mark.polygonOffsetFactor = -9; mark.polygonOffsetUnits = -9;
+  const kerbMat = new THREE.MeshLambertMaterial({ color: 0x3a424e });
+  const plate = new THREE.PlaneGeometry(2.4, 13.2);
+  plate.rotateX(-Math.PI / 2);
+  plate.translate(0, 0.03, 8.8);
+  const laneMesh = new THREE.Mesh(plate, lane);
+  laneMesh.receiveShadow = true;
+  g.add(laneMesh);
+  // threshold band + three dashes down the lane
+  const band = new THREE.PlaneGeometry(2.4, 0.42);
+  band.rotateX(-Math.PI / 2); band.translate(0, 0.034, 8.4);
+  const bandMesh = new THREE.Mesh(band, mark); bandMesh.receiveShadow = true; g.add(bandMesh);
+  for (const z of [10.2, 11.6, 13.0]) {
+    const dash = new THREE.PlaneGeometry(1.5, 0.16);
+    dash.rotateX(-Math.PI / 2); dash.translate(0, 0.034, z);
+    const dm = new THREE.Mesh(dash, mark); dm.receiveShadow = true; g.add(dm);
+  }
+  // kerbs: the lane edges and the edge where the lane meets the room floor
+  for (const x of [-1.26, 1.26]) g.add(box(0.12, 0.07, 13.2, kerbMat, x, 0.035, 8.8));
+  g.add(box(2.64, 0.08, 0.14, kerbMat, 0, 0.04, 2.24));
+  mergeDeskMeshes(g);
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
   deskRoot.add(g);
 }
 
@@ -1970,12 +2049,12 @@ function dressProps() {
   instanced(bulb, glow, spots, (d, sp) => { d.position.set(sp.x + 0.52, 1.055, sp.z + 0.16); d.rotation.set(Math.PI / 2, sp.ry, 0); }, false);
 
   // pendant globes over the row
-  const cord = new THREE.CylinderGeometry(0.022, 0.022, 2.42, 8);
-  const globe = new THREE.SphereGeometry(0.16, 20, 14);
+  const cord = new THREE.CylinderGeometry(0.018, 0.018, 0.82, 8);
+  const globe = new THREE.SphereGeometry(0.13, 18, 12);
   const globeMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.35, emissive: 0xeef4ff, emissiveIntensity: 2.2 });
   const pendants = [-6.4, -1.6, 3.2, 7.8].map((x, i) => ({ x, z: -0.6 - i * 0.5 }));
-  instanced(cord, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), pendants, (d, sp) => { d.position.set(sp.x, 3.83, sp.z); d.rotation.set(0, 0, 0); }, false);
-  instanced(globe, globeMat, pendants, (d, sp) => { d.position.set(sp.x, 2.62, sp.z); d.rotation.set(0, 0, 0); }, true);
+  instanced(cord, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), pendants, (d, sp) => { d.position.set(sp.x, 4.62, sp.z); d.rotation.set(0, 0, 0); }, false);
+  instanced(globe, globeMat, pendants, (d, sp) => { d.position.set(sp.x, 4.14, sp.z); d.rotation.set(0, 0, 0); }, true);
 
   // plants along the back and the right wall
   const potGeo = new THREE.CylinderGeometry(0.19, 0.15, 0.34, 14);
@@ -2018,7 +2097,7 @@ function dressProps() {
     pools.push({ x: sp.x + 0.30, y: 0.784, z: sp.z + 0.04, ry: sp.ry, s: 1.0 });           // desk top
 
   }
-  for (const sp of pendants) pools.push({ x: sp.x, y: 2.62, z: sp.z, ry: 0, s: 1.0, face: true });
+  for (const sp of pendants) pools.push({ x: sp.x, y: 4.14, z: sp.z, ry: 0, s: 0.85, face: true });
   const pool = new THREE.InstancedMesh(poolGeo, poolMat, pools.length);
   pools.forEach((q, i) => {
     dummy.position.set(q.x, q.y, q.z);
@@ -2094,9 +2173,7 @@ const zoneAnchors = [];
 function buildZoneTags() {
   if (!tagLayer || zoneAnchors.length) return;
   tagLayer.querySelectorAll('.zonetag').forEach((e) => e.remove());
-  const list = ZONES.map((zn) => ({ text: zn.name, x: zn.x, z: zn.z, y: 2.4 }))
-    .concat([{ text: 'قاعة الاجتماعات', x: MEETING.x, z: MEETING.z, y: 3.0 },
-             { text: 'الترفيه', x: PLAY.x, z: PLAY.z, y: 3.0 }]);
+  const list = ZONES.map((zn) => ({ text: zn.name, x: zn.x + (zn.x < 0 ? 4.0 : -4.0), z: zn.z + 2.7, y: 0.16, floor: true }));
   list.forEach((item) => {
     const el = document.createElement('div');
     el.className = 'zonetag';
@@ -2104,6 +2181,7 @@ function buildZoneTags() {
     tagLayer.appendChild(el);
     el.dataset.w = String(el.offsetWidth);
     el.dataset.h = String(el.offsetHeight);
+    if (item.floor) el.classList.add('floor');
     zoneAnchors.push({ el, pos: new THREE.Vector3(item.x, item.y, item.z) });
   });
 }
@@ -2729,7 +2807,7 @@ function animate() {
     const now = performance.now();
     if (now - fpsLast > 500) {
       const fps = (fpsFrames * 1000) / (now - fpsLast);
-      fpsEl.textContent = fps.toFixed(0) + ' fps · ' + renderer.info.render.calls + ' calls · ' + (renderer.info.render.triangles / 1000).toFixed(0) + 'k tris';
+      fpsEl.textContent = renderer.info.render.calls + ' calls · ' + (renderer.info.render.triangles / 1000).toFixed(0) + 'k tris';
       fpsFrames = 0; fpsLast = now;
     }
   }
