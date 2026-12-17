@@ -52,22 +52,22 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.34;   // the look comes from exposure, not from more lights
+renderer.toneMappingExposure = 2.05;   // the look comes from exposure, not from more lights
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x07080c);
-scene.fog = new THREE.FogExp2(0x07080c, 0.042);
+scene.fog = new THREE.FogExp2(0x07080c, 0.009);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 if ('environmentIntensity' in scene) scene.environmentIntensity = 0.45;
 
-const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(window.innerWidth <= 720 ? 58 : 44, window.innerWidth / window.innerHeight, 0.1, 200);
 function homeView() {
   const w = window.innerWidth, h = window.innerHeight;
   // eye level: the faces have to read, not the tops of heads
-  if (w <= 720) return { pos: new THREE.Vector3(-3.05, 1.30, 5.65), target: new THREE.Vector3(2.70, 1.10, -1.30) };
+  if (w <= 720) return { pos: new THREE.Vector3(-4.60, 1.64, 7.2), target: new THREE.Vector3(-6.90, 1.05, -2.4) };
   return { pos: new THREE.Vector3(-2.80, 1.66, 7.05), target: new THREE.Vector3(0.45, 0.98, -0.5) };
 }
 let HOME_POS = homeView().pos;
@@ -80,7 +80,7 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.enablePan = false;
 controls.minDistance = 3.2;
-controls.maxDistance = 17;
+controls.maxDistance = window.innerWidth <= 720 ? 64 : 17;   // the phone view holds the whole floor
 controls.minPolarAngle = 0.55;
 controls.maxPolarAngle = 1.45;
 controls.autoRotate = true;
@@ -91,18 +91,18 @@ controls.update();
 // Mobile budget: ONE directional key light plus ambient. The two RectAreaLights (LTC) and the
 // second spot are gone: LTC is the most expensive fragment path in three and every pixel of the
 // room paid for it. The key stays warm so the desk edges still catch the orange he approved.
-scene.add(new THREE.HemisphereLight(0x9a7f5c, 0x070709, 0.78));
+scene.add(new THREE.HemisphereLight(0xc9ab88, 0x232935, 4.90));
 
-const key = new THREE.DirectionalLight(0xffa14a, 4.4);
+const key = new THREE.DirectionalLight(0xffa14a, 5.2);
 key.position.set(-6.6, 7.2, 5.4);
-key.target.position.set(0.2, 0.9, -0.2);
+key.target.position.set(0.0, 0.8, -6.4);
 key.castShadow = true;
 key.shadow.mapSize.set(1024, 1024);
 key.shadow.bias = -0.0007;
 key.shadow.radius = 2;
 const shadowCam = key.shadow.camera;
-shadowCam.left = -12; shadowCam.right = 12; shadowCam.top = 10; shadowCam.bottom = -9;
-shadowCam.near = 0.5; shadowCam.far = 26;
+shadowCam.left = -22; shadowCam.right = 22; shadowCam.top = 20; shadowCam.bottom = -26;
+shadowCam.near = 0.5; shadowCam.far = 60;
 shadowCam.updateProjectionMatrix();
 scene.add(key, key.target);
 
@@ -110,7 +110,7 @@ scene.add(key, key.target);
 const M = {
   // the three big diffuse surfaces are Lambert: they cover most of the screen and gain nothing
   // from a PBR shader. Standard stays where the material actually has to catch light.
-  floor: new THREE.MeshLambertMaterial({ color: 0x05070a }),
+  floor: new THREE.MeshLambertMaterial({ color: 0x1e242e }),
   wall: new THREE.MeshLambertMaterial({ color: 0x080a0e }),
   slat: new THREE.MeshLambertMaterial({ color: 0x0a0c11 }),
   deskTop: new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.42, metalness: 0.12 }),
@@ -873,7 +873,6 @@ function makeDesk(emp, index, pos, rotY) {
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.0), makeDesk._shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.set(0, 0.014, -0.1);
-  shadow.userData.keep = true;
   g.add(shadow);
 
   // a tighter, darker pool right under the chair so nothing looks glued to the floor
@@ -897,7 +896,6 @@ function makeDesk(emp, index, pos, rotY) {
   const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.5), makeDesk._contactMat);
   contact.rotation.x = -Math.PI / 2;
   contact.position.set(0, 0.02, 0.05);
-  contact.userData.keep = true;
   g.add(contact);
 
   const mon = new THREE.Group();
@@ -1436,6 +1434,25 @@ function attachModel(desk) {
   });
 }
 
+// The six status strips under the desks are one InstancedMesh with a colour per instance: the
+// waiting pulse rides on the instance colour instead of a per-desk material.
+let ringInst = null;
+const RING_GEO = new THREE.PlaneGeometry(1.40, 0.022);
+function buildRingInstances() {
+  if (ringInst || !DESKS.length) return;
+  const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95 });
+  ringInst = new THREE.InstancedMesh(RING_GEO, mat, DESKS.length);
+  DESKS.forEach((desk, i) => {
+    desk.ring.updateWorldMatrix(true, false);
+    ringInst.setMatrixAt(i, desk.ring.matrixWorld);
+    ringInst.setColorAt(i, new THREE.Color(STATE_COLOR[desk.emp.state] || 0x7a8494));
+    if (desk.ring.parent) desk.ring.parent.remove(desk.ring);
+  });
+  ringInst.instanceMatrix.needsUpdate = true;
+  if (ringInst.instanceColor) ringInst.instanceColor.needsUpdate = true;
+  scene.add(ringInst);
+}
+
 // ---------------------------------------------------------------- static merge
 // Everything that never moves again after the models are seated gets merged by material: one
 // draw call per material for the whole room instead of one per prop. Skinned rigs, instanced
@@ -1475,6 +1492,7 @@ function mergeStatics() {
     added += 1;
   }
   console.info('[merge] ' + drop.length + ' static meshes -> ' + added + ' draws');
+  buildRingInstances();
   return added;
 }
 
@@ -1484,26 +1502,155 @@ const deskRoot = new THREE.Group();
 scene.add(deskRoot);
 
 // a diagonal row, not a line-up: the first desk sits close to the camera, the last recedes
-const LAYOUT = [
-  { x: -2.65, z: 1.75, ry: 0.34 },
-  { x: -0.65, z: 1.00, ry: 0.22 },
-  { x: 1.35, z: 0.30, ry: 0.10 },
-  { x: 3.35, z: -0.40, ry: -0.04 },
-  { x: 5.35, z: -1.10, ry: -0.18 },
-  { x: 7.35, z: -1.80, ry: -0.30 }
+// A company floor, not one cluster: four departments, six desks each, with walkways between
+// them. The plan carries the variety; every desk and chair is the same instanced set.
+const ZONES = [
+  { id: 'design', name: 'التصميم', x: -5.6, z: -1.8 },
+  { id: 'engineering', name: 'الهندسة', x: 5.6, z: -1.8 },
+  { id: 'content', name: 'المحتوى', x: -5.6, z: -10.2 },
+  { id: 'operations', name: 'التشغيل', x: 5.6, z: -10.2 }
 ];
-
-// Fourteen more desks, empty: a real floor has empty desks, and a room with six desks in a hall
-// reads as a showroom. They are instanced - one draw call per material for all fourteen.
-const EMPTY_SPOTS = (() => {
+// PETO palette, pulled down to a floor tint so it never fights the charcoal room.
+const ZONE_TINT = [0x5e3f22, 0x2f3f61, 0x574c22, 0x3a3f48];   // orange, blue, yellow, neutral
+const ZONE_STRIPE = [0xa8672a, 0x41639a, 0x94832c, 0x4a5260];
+const MEETING = { x: -5.6, z: -17.4, w: 8.4, d: 5.2 };
+const PLAY = { x: 5.6, z: -17.4, w: 7.6, d: 5.2 };
+const MEETING_CHAIRS = (() => {
   const out = [];
-  for (const row of [{ z: -4.7, dy: -0.16 }, { z: -7.7, dy: -0.30 }]) {
-    for (let i = 0; i < 7; i++) {
-      out.push({ x: -8.2 + i * 2.72, z: row.z + i * 0.06, ry: 0.30 + row.dy });
-    }
+  const tw = 4.2;
+  for (let i = 0; i < 4; i++) {
+    const dx = -tw / 2 + 0.6 + i * ((tw - 1.2) / 3);
+    out.push({ x: MEETING.x + dx, z: MEETING.z - 1.35, ry: 0 });
+    out.push({ x: MEETING.x + dx, z: MEETING.z + 1.35, ry: Math.PI });
   }
   return out;
 })();
+const ZONE_COLS = [-2.5, 0, 2.5];
+const ZONE_ROWS = [-1.9, 1.9];
+const ZONE_SLOTS = (() => {
+  const out = [];
+  ZONES.forEach((zn, zi) => {
+    ZONE_ROWS.forEach((dz) => ZONE_COLS.forEach((dx) => {
+      out.push({ x: zn.x + dx, z: zn.z + dz, ry: 0, zone: zi });
+    }));
+  });
+  return out;
+})();
+// Only the six real staff are people: two in design, two in engineering, one each in the rest.
+const STAFF_SLOTS = [0, 1, 6, 7, 12, 18];
+const LAYOUT = STAFF_SLOTS.map((i) => ZONE_SLOTS[i]);
+// The other eighteen desks are empty on purpose: an empty desk is a desk, not missing data.
+const EMPTY_SPOTS = ZONE_SLOTS.filter((_, i) => STAFF_SLOTS.indexOf(i) === -1);
+
+// Floor plan by tone, not by geometry: a lighter plate under each zone and two walkway bands.
+// All of it merges into the static pass, so the whole floor plan is two draw calls.
+function buildFloorPlan() {
+  if (deskRoot.userData.plan) return;
+  deskRoot.userData.plan = true;
+  const walk = new THREE.MeshLambertMaterial({ color: 0x2a3140 });   // clearly a corridor, not a gap
+  const flat = (w, d, x, z, mat, y = 0.004) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    deskRoot.add(m);
+  };
+  // one material for every zone tile, colour carried in vertex colours: four tiles, one draw
+  const tileMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const tile = (w, d, x, z, hex) => {
+    const g = new THREE.PlaneGeometry(w, d);
+    const c = new THREE.Color(hex);
+    const n = g.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(g, tileMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.004, z);
+    m.receiveShadow = true;
+    deskRoot.add(m);
+  };
+  const stripe = new THREE.MeshLambertMaterial({ color: 0x59606d });
+  ZONES.forEach((zn, i) => {
+    tile(9.0, 7.0, zn.x, zn.z, ZONE_TINT[i]);
+    const w = 9.0, d = 7.0;
+    flat(w, 0.10, zn.x, zn.z - d / 2, stripe, 0.006);
+    flat(w, 0.10, zn.x, zn.z + d / 2, stripe, 0.006);
+    flat(0.10, d, zn.x - w / 2, zn.z, stripe, 0.006);
+    flat(0.10, d, zn.x + w / 2, zn.z, stripe, 0.006);
+  });
+  const meetPlate = new THREE.MeshLambertMaterial({ color: 0x313c4e });
+  const playPlate = new THREE.MeshLambertMaterial({ color: 0x40331f });
+  tile(MEETING.w, MEETING.d, MEETING.x, MEETING.z, 0x3d4a5f);
+  tile(PLAY.w, PLAY.d, PLAY.x, PLAY.z, 0x50402a);
+  // corridors run the length of the building and touch every zone edge
+  flat(3.0, 25.0, 0, -8.0, walk);
+  flat(20.0, 3.0, 0, -6.0, walk);
+  buildMeetingRoomBox();
+  buildPlayCorner();
+}
+
+// A meeting room you can read from above: a framed glass box with a long table and eight chairs.
+function buildMeetingRoomBox() {
+  const { x, z, w, d } = MEETING;
+  const H = 2.5;
+  const wall = (cx, cz, ww, dd) => {
+    deskRoot.add(box(ww, H, dd, M.glass, cx, H / 2, cz));
+    deskRoot.add(box(ww + 0.06, 0.07, dd + 0.06, M.metal, cx, H, cz));
+    deskRoot.add(box(ww + 0.06, 0.07, dd + 0.06, M.metal, cx, 0.035, cz));
+  };
+  wall(x, z - d / 2, w, 0.05);
+  wall(x, z + d / 2, w, 0.05);
+  wall(x - w / 2, z, 0.05, d);
+  wall(x + w / 2, z, 0.05, d);
+  deskRoot.add(box(4.2, 0.07, 1.4, M.deskTop, x, 0.74, z));
+  deskRoot.add(box(0.08, 0.72, 1.1, M.metal, x - 1.7, 0.36, z));
+  deskRoot.add(box(0.08, 0.72, 1.1, M.metal, x + 1.7, 0.36, z));
+  deskRoot.add(box(4.0, 0.02, 1.2, M.dark, x, 0.69, z));
+}
+
+// A play corner that reads instantly: ping-pong table, net, two paddles, a console on the wall.
+function buildPlayCorner() {
+  const { x, z } = PLAY;
+  const blue = new THREE.MeshStandardMaterial({ color: 0x1d3a5c, roughness: 0.7 });
+  deskRoot.add(box(2.74, 0.025, 1.525, blue, x, 0.76, z));
+  deskRoot.add(box(2.74, 0.03, 0.05, M.metal, x, 0.75, z - 0.7));
+  deskRoot.add(box(2.74, 0.03, 0.05, M.metal, x, 0.75, z + 0.7));
+  for (const sx of [-1.2, 1.2]) for (const sz of [-0.6, 0.6]) {
+    deskRoot.add(box(0.05, 0.75, 0.05, M.metal, x + sx, 0.375, z + sz));
+  }
+  deskRoot.add(box(0.02, 0.16, 1.6, M.dark, x, 0.86, z));
+  const paddle = (px, pz, rot) => {
+    const g = new THREE.Group();
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.008, 14), new THREE.MeshStandardMaterial({ color: 0xb03a2a, roughness: 0.7 }));
+    blade.rotation.x = Math.PI / 2;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.09), M.dark);
+    grip.position.z = 0.1;
+    g.add(blade, grip);
+    g.position.set(px, 0.775, pz);
+    g.rotation.y = rot;
+    deskRoot.add(g);
+  };
+  paddle(x - 0.6, z - 0.3, 0.4);
+  paddle(x + 0.7, z + 0.25, -0.7);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 6), new THREE.MeshStandardMaterial({ color: 0xe8e4da }));
+  ball.position.set(x + 0.1, 0.79, z + 0.1);
+  deskRoot.add(ball);
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 72;
+  const g2 = c.getContext('2d');
+  g2.fillStyle = '#0b1016'; g2.fillRect(0, 0, 128, 72);
+  g2.fillStyle = '#f88603'; g2.fillRect(8, 44, 18, 18);
+  g2.fillStyle = '#5aa9e6'; g2.fillRect(40, 30, 26, 32);
+  g2.fillStyle = '#fcc603'; g2.fillRect(80, 18, 14, 44);
+  g2.fillStyle = '#3fbf8f'; g2.fillRect(104, 38, 12, 24);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.96), new THREE.MeshBasicMaterial({ map: tex }));
+  screen.position.set(x, 1.55, z - 2.55);
+  deskRoot.add(screen);
+  deskRoot.add(box(1.8, 1.06, 0.05, M.dark, x, 1.55, z - 2.58));
+}
 
 // ---------------------------------------------------------------- dressing
 // Twenty desks in the room: six staffed, fourteen empty. Everything that repeats is one
@@ -1592,7 +1739,7 @@ async function dressChairs() {
     x: d.group.position.x - 0.56 * Math.sin(d.group.rotation.y),
     z: d.group.position.z - 0.56 * Math.cos(d.group.rotation.y),
     ry: d.group.rotation.y
-  })).concat(EMPTY_SPOTS);
+  })).concat(EMPTY_SPOTS).concat(MEETING_CHAIRS);
   const dummy = new THREE.Object3D();
   for (const [mat, geos] of byMat) {
     const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
@@ -1723,6 +1870,9 @@ let forceProcedural = new URLSearchParams(location.search).get('figures') === 'p
 function buildDesks(employees) {
   for (const d of DESKS) deskRoot.remove(d.group);
   DESKS.length = 0;
+  mergedStatics = false;      // a rebuild creates new meshes, so the static merge has to run again
+  buildFloorPlan();
+  buildZoneTags();
   if (!deskRoot.userData.empties) { deskRoot.userData.empties = true; buildEmptyDesks(); }
   dressProps();
   employees.forEach((emp, i) => {
@@ -1763,9 +1913,39 @@ function buildChips(employees) {
 // moved with a compositor-only transform: no layout, no extra draw call, no blur layer.
 const tagLayer = document.getElementById('nametags');
 const tagEls = new Map();
+// Zone labels: the identity of each department is text, not geometry. One div per zone, moved
+// with a transform from a world anchor, so the whole thing is free.
+const zoneAnchors = [];
+function buildZoneTags() {
+  if (!tagLayer || zoneAnchors.length) return;
+  tagLayer.querySelectorAll('.zonetag').forEach((e) => e.remove());
+  const list = ZONES.map((zn) => ({ text: zn.name, x: zn.x, z: zn.z, y: 2.4 }))
+    .concat([{ text: 'قاعة الاجتماعات', x: MEETING.x, z: MEETING.z, y: 3.0 },
+             { text: 'الترفيه', x: PLAY.x, z: PLAY.z, y: 3.0 }]);
+  list.forEach((item) => {
+    const el = document.createElement('div');
+    el.className = 'zonetag';
+    el.textContent = item.text;
+    tagLayer.appendChild(el);
+    zoneAnchors.push({ el, pos: new THREE.Vector3(item.x, item.y, item.z) });
+  });
+}
+
+function updateZoneTags() {
+  for (const z of zoneAnchors) {
+    const v = z.pos.clone().applyMatrix4(camera.matrixWorldInverse);
+    const behind = v.z > -0.2;
+    v.applyMatrix4(camera.projectionMatrix);
+    const x = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    z.el.style.opacity = behind ? '0' : '0.92';
+    z.el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+  }
+}
+
 function buildTags(employees) {
   if (!tagLayer) return;
-  tagLayer.innerHTML = '';
+  tagLayer.querySelectorAll('.nametag').forEach((e) => e.remove());   // keep the zone labels
   tagEls.clear();
   employees.forEach((emp) => {
     const el = document.createElement('div');
@@ -2346,10 +2526,13 @@ function animate() {
         tb.spine.userData.typo = offS;
       }
     }
-    // ring pulse
-    const waiting = desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision';
-    const target = waiting ? 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.2 + desk.index)) : 0.8;
-    desk.ringMat.opacity += (target - desk.ringMat.opacity) * 0.06;
+    // ring pulse, carried on the instance colour
+    if (ringInst && ringInst.instanceColor) {
+      const waiting = desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision';
+      const k = waiting ? 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(t * 2.2 + desk.index)) : 0.95;
+      ringInst.setColorAt(desk.index, new THREE.Color(STATE_COLOR[desk.emp.state] || 0x7a8494).multiplyScalar(k));
+      ringInst.instanceColor.needsUpdate = true;
+    }
     // screen glow follows state
     const glowTarget = desk.emp.state === 'idle' ? 0.35 : desk.emp.state === 'awaiting_approval' ? 1.1 : 1.5;
     desk.glow.intensity += (glowTarget - desk.glow.intensity) * 0.05;
@@ -2363,6 +2546,7 @@ function animate() {
   pos.needsUpdate = true;
 
   updateChips();
+  updateZoneTags();
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
@@ -2413,7 +2597,7 @@ loadManifest().then(preloadSeats).then(addWalker).then(() => sync(true)).then(()
 });
 
 // debug hook for screenshots
-window.__peto = { scene, camera, renderer, focusEmployee, goHome, get mixers() { return mixers; },
+window.__peto = { controls, scene, camera, renderer, focusEmployee, goHome, get mixers() { return mixers; },
   // headless proof hook: step every mixer by a fixed amount and redraw, so a frame pair
   // does not depend on requestAnimationFrame being un-throttled
   advance(seconds) {
