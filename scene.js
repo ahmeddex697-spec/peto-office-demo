@@ -52,12 +52,12 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.18;
+renderer.toneMappingExposure = 1.34;   // the look comes from exposure, not from more lights
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x07080c);
-scene.fog = new THREE.FogExp2(0x07080c, 0.038);
+scene.fog = new THREE.FogExp2(0x07080c, 0.042);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -91,9 +91,9 @@ controls.update();
 // Mobile budget: ONE directional key light plus ambient. The two RectAreaLights (LTC) and the
 // second spot are gone: LTC is the most expensive fragment path in three and every pixel of the
 // room paid for it. The key stays warm so the desk edges still catch the orange he approved.
-scene.add(new THREE.HemisphereLight(0x74839c, 0x0b0d12, 0.85));
+scene.add(new THREE.HemisphereLight(0x9a7f5c, 0x070709, 0.78));
 
-const key = new THREE.DirectionalLight(0xffb070, 3.6);
+const key = new THREE.DirectionalLight(0xffa14a, 4.4);
 key.position.set(-6.6, 7.2, 5.4);
 key.target.position.set(0.2, 0.9, -0.2);
 key.castShadow = true;
@@ -1277,8 +1277,12 @@ function attachModel(desk) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (/(^|_)body/i.test(m.name || '')) {
-          m.color = new THREE.Color(0x3f444e);   // charcoal over the original fabric texture
-          m.roughness = 0.94;
+          // the garment slot covers the whole outfit, and multiplying a bright texture by a dark
+          // colour still let a white thobe read as cream next to a dark jacket. Dropping the map
+          // makes all six exactly one charcoal, which is what "one uniform" means.
+          m.map = null;
+          m.color = new THREE.Color(0x353a43);
+          m.roughness = 0.95;
           m.metalness = 0.0;
         }
       }
@@ -1608,7 +1612,7 @@ function dressProps() {
   // pendant globes over the row
   const cord = new THREE.CylinderGeometry(0.022, 0.022, 0.95, 8);
   const globe = new THREE.SphereGeometry(0.16, 20, 14);
-  const globeMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.35, emissive: 0xfff2dd, emissiveIntensity: 0.9 });
+  const globeMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.35, emissive: 0xfff0d0, emissiveIntensity: 2.6 });
   const pendants = [-6.4, -1.6, 3.2, 7.8].map((x, i) => ({ x, z: -0.6 - i * 0.5 }));
   instanced(cord, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), pendants, (d, sp) => { d.position.set(sp.x, 3.25, sp.z); d.rotation.set(0, 0, 0); }, false);
   instanced(globe, globeMat, pendants, (d, sp) => { d.position.set(sp.x, 2.62, sp.z); d.rotation.set(0, 0, 0); }, true);
@@ -1642,16 +1646,27 @@ function dressProps() {
     return t;
   })();
   const poolMat = new THREE.MeshBasicMaterial({
-    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.42
+    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.44
   });
   const poolGeo = new THREE.PlaneGeometry(2.6, 2.0);
-  const pool = new THREE.InstancedMesh(poolGeo, poolMat, spots.length);
-  spots.forEach((sp, i) => {
-    dummy.position.set(sp.x + 0.30, 0.7735, sp.z + 0.04);
-    dummy.rotation.set(-Math.PI / 2, 0, sp.ry);
+  // every warm pool in the room lives in ONE instanced mesh: the light on each desk top, the
+  // pool it throws on the floor, and a halo at each pendant bulb. Same texture, same additive
+  // material, so the whole lighting drama is a single draw call.
+  const pools = [];
+  for (const sp of spots) {
+    pools.push({ x: sp.x + 0.30, y: 0.7735, z: sp.z + 0.04, ry: sp.ry, s: 1.0 });          // desk top
+    pools.push({ x: sp.x + 0.30, y: 0.012, z: sp.z + 0.04, ry: sp.ry, s: 1.45 });          // floor pool
+  }
+  for (const sp of pendants) pools.push({ x: sp.x, y: 2.62, z: sp.z, ry: 0, s: 1.0, face: true });
+  const pool = new THREE.InstancedMesh(poolGeo, poolMat, pools.length);
+  pools.forEach((q, i) => {
+    dummy.position.set(q.x, q.y, q.z);
+    dummy.rotation.set(q.face ? 0 : -Math.PI / 2, q.ry, 0);
+    dummy.scale.setScalar(q.s);
     dummy.updateMatrix();
     pool.setMatrixAt(i, dummy.matrix);
   });
+  dummy.scale.set(1, 1, 1);
   pool.instanceMatrix.needsUpdate = true;
   deskRoot.add(pool);
 
