@@ -1230,46 +1230,48 @@ function handSpanReport(root, deskGroup) {
   return hands.map((h) => { h.getWorldPosition(v); if (deskGroup) deskGroup.worldToLocal(v); return 'y' + v.y.toFixed(2) + '/z' + v.z.toFixed(2); }).join(',');
 }
 
-// One PETO uniform for all six, with the skin left alone. The garment slot covers the whole
-// outfit AND the hands, so one flat colour turns the staff into mannequins. Each vertex is
-// classified once, at load, by sampling the slot's own texture at that vertex's UV: skin texels
-// take one fixed tone from a constant, everything else takes the uniform charcoal. The map is
-// then dropped and the result rides in a vertex-colour attribute: no texture cost, no shader
-// patch, no per-employee value.
-const UNIFORM_CHARCOAL = [0.040, 0.046, 0.056];   // linear
-const UNIFORM_SKIN = [0.44, 0.27, 0.19];          // linear, one tone for everyone
+// One PETO uniform family, not one identical garment. Three garment shades sit in the same
+// charcoal family (suit, shirt, t-shirt) and each seat takes one from a fixed list in code, so a
+// suit still reads as a suit while all six read as one team. The body base map stays, so the
+// garment shapes read; skin is a single fixed constant, decided by the rig (hand/wrist bones),
+// with no tint and no texture, and it replaces the map rather than multiplying it.
+const UNIFORM_SHADES = [0x2E323A, 0x4A505C, 0x3C414B];   // suit, shirt, t-shirt
+const UNIFORM_SKIN_GLSL = 'vec3(0.44, 0.27, 0.19)';
 
-function paintUniformSlot(mesh, mat) {
+function paintUniformSlot(mesh, mat, shade) {
   const g = mesh.geometry;
   const pos = g.attributes.position;
   if (!pos) return;
-  // Skin is decided by the rig, not by colour: a vertex is skin if it is skinned to a hand or
-  // wrist bone. Warm trousers and cream thobes stay charcoal; only the hands change.
   const skinBones = new Set();
   if (mesh.isSkinnedMesh && mesh.skeleton && mesh.skeleton.bones) {
     mesh.skeleton.bones.forEach((b, i) => { if (/hand|wrist/i.test(b.name || '')) skinBones.add(i); });
   }
   const si = g.attributes.skinIndex;
   const sw = g.attributes.skinWeight;
-  const col = new Float32Array(pos.count * 3);
+  const mask = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
-    let skin = false;
+    let skin = 0;
     if (si && sw && skinBones.size) {
       for (let k = 0; k < 4; k++) {
-        const bi = si.getComponent(i, k);
-        const w = sw.getComponent(i, k);
-        if (skinBones.has(bi) && w > 0.45) { skin = true; break; }
+        if (skinBones.has(si.getComponent(i, k)) && sw.getComponent(i, k) > 0.45) { skin = 1; break; }
       }
     }
-    const c3 = skin ? UNIFORM_SKIN : UNIFORM_CHARCOAL;
-    col[i * 3] = c3[0]; col[i * 3 + 1] = c3[1]; col[i * 3 + 2] = c3[2];
+    mask[i * 3] = skin; mask[i * 3 + 1] = skin; mask[i * 3 + 2] = skin;
   }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  mat.map = null;
+  g.setAttribute('color', new THREE.BufferAttribute(mask, 3));
   mat.vertexColors = true;
-  mat.color = new THREE.Color(0xffffff);
+  mat.color = new THREE.Color(shade);
   mat.roughness = 0.95;
   mat.metalness = 0.0;
+  mat.onBeforeCompile = (shader) => {
+    // replace the vertex-colour multiply with a mask blend: skin becomes the one constant,
+    // the garment keeps its own map times the seat's shade
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      'diffuseColor.rgb = mix(diffuseColor.rgb, ' + UNIFORM_SKIN_GLSL + ', vColor.r);'
+    );
+  };
+  mat.customProgramCacheKey = () => 'peto-uniform-mask';
   mat.needsUpdate = true;
 }
 
@@ -1320,7 +1322,7 @@ function attachModel(desk) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (/(^|_)body/i.test(m.name || '')) {
-          paintUniformSlot(o, m);
+          paintUniformSlot(o, m, UNIFORM_SHADES[desk.index % UNIFORM_SHADES.length]);
         }
       }
     });
