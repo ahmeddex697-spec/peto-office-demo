@@ -867,13 +867,6 @@ function makeDesk(emp, index, pos, rotY) {
     }
     return makeDesk._shadow;
   })();
-  if (!makeDesk._shadowMat) {
-    makeDesk._shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 1.9 });
-  }
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.0), makeDesk._shadowMat);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.set(0, 0.014, -0.1);
-  g.add(shadow);
 
   // a tighter, darker pool right under the chair so nothing looks glued to the floor
   const contactTex = (() => {
@@ -890,13 +883,6 @@ function makeDesk(emp, index, pos, rotY) {
     makeDesk._contact = new THREE.CanvasTexture(c);
     return makeDesk._contact;
   })();
-  if (!makeDesk._contactMat) {
-    makeDesk._contactMat = new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false, opacity: 1.15 });
-  }
-  const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.5), makeDesk._contactMat);
-  contact.rotation.x = -Math.PI / 2;
-  contact.position.set(0, 0.02, 0.05);
-  g.add(contact);
 
   const mon = new THREE.Group();
   mon.position.set(-0.54, 0, -0.02);
@@ -1548,7 +1534,8 @@ function buildFloorPlan() {
   if (deskRoot.userData.plan) return;
   deskRoot.userData.plan = true;
   const walk = new THREE.MeshLambertMaterial({ color: 0x2a3140 });   // clearly a corridor, not a gap
-  const flat = (w, d, x, z, mat, y = 0.004) => {
+  walk.polygonOffset = true; walk.polygonOffsetFactor = -5; walk.polygonOffsetUnits = -5;
+  const flat = (w, d, x, z, mat, y = 0.020) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set(x, y, z);
@@ -1557,6 +1544,7 @@ function buildFloorPlan() {
   };
   // one material for every zone tile, colour carried in vertex colours: four tiles, one draw
   const tileMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  tileMat.polygonOffset = true; tileMat.polygonOffsetFactor = -1; tileMat.polygonOffsetUnits = -1;
   const tile = (w, d, x, z, hex) => {
     const g = new THREE.PlaneGeometry(w, d);
     const c = new THREE.Color(hex);
@@ -1571,13 +1559,14 @@ function buildFloorPlan() {
     deskRoot.add(m);
   };
   const stripe = new THREE.MeshLambertMaterial({ color: 0x59606d });
+  stripe.polygonOffset = true; stripe.polygonOffsetFactor = -3; stripe.polygonOffsetUnits = -3;
   ZONES.forEach((zn, i) => {
     tile(9.0, 7.0, zn.x, zn.z, ZONE_TINT[i]);
     const w = 9.0, d = 7.0;
-    flat(w, 0.10, zn.x, zn.z - d / 2, stripe, 0.006);
-    flat(w, 0.10, zn.x, zn.z + d / 2, stripe, 0.006);
-    flat(0.10, d, zn.x - w / 2, zn.z, stripe, 0.006);
-    flat(0.10, d, zn.x + w / 2, zn.z, stripe, 0.006);
+    flat(w, 0.10, zn.x, zn.z - d / 2, stripe, 0.012);
+    flat(w, 0.10, zn.x, zn.z + d / 2, stripe, 0.012);
+    flat(0.10, d, zn.x - w / 2, zn.z, stripe, 0.012);
+    flat(0.10, d, zn.x + w / 2, zn.z, stripe, 0.012);
   });
   const meetPlate = new THREE.MeshLambertMaterial({ color: 0x313c4e });
   const playPlate = new THREE.MeshLambertMaterial({ color: 0x40331f });
@@ -1586,8 +1575,46 @@ function buildFloorPlan() {
   // corridors run the length of the building and touch every zone edge
   flat(3.0, 25.0, 0, -8.0, walk);
   flat(20.0, 3.0, 0, -6.0, walk);
+  bakeFloorLighting();
   buildMeetingRoomBox();
   buildPlayCorner();
+}
+
+// The pools used to be additive quads lying 12 mm above the slab, with the desk shadows and
+// contact pads at 14 and 20 mm: four near-coplanar transparent layers in one depth range, which
+// is what shivered and broke into cut patches. They are painted into the slab now. One texture,
+// zero extra geometry, and the floor cannot z-fight with itself.
+function bakeFloorLighting() {
+  if (M.floor.map) return;
+  const W = 1200, H = 880;                       // the slab is 60 x 44 m: 20 px per metre
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#1e242e';
+  ctx.fillRect(0, 0, W, H);
+  const px = (x) => (x + 30) * (W / 60);
+  const py = (z) => (z + 22) * (H / 44);
+  const blob = (x, z, wM, dM, stops) => {
+    ctx.save();
+    ctx.translate(px(x), py(z));
+    ctx.scale((wM * W / 60) / 2, (dM * H / 44) / 2);
+    const g = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
+    for (const [at, col] of stops) g.addColorStop(at, col);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  };
+  for (const sp of ZONE_SLOTS) {
+    blob(sp.x, sp.z - 0.1, 2.7, 2.0, [[0, 'rgba(0,0,0,0.50)'], [0.55, 'rgba(0,0,0,0.20)'], [1, 'rgba(0,0,0,0)']]);
+    blob(sp.x, sp.z + 0.05, 1.9, 1.5, [[0, 'rgba(0,0,0,0.72)'], [0.45, 'rgba(0,0,0,0.34)'], [1, 'rgba(0,0,0,0)']]);
+    blob(sp.x + 0.30, sp.z + 0.04, 2.6, 2.0, [[0, 'rgba(255,255,255,0.26)'], [0.42, 'rgba(238,244,255,0.10)'], [1, 'rgba(226,236,255,0)']]);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  M.floor.map = t;
+  M.floor.color.set(0xffffff);
+  M.floor.needsUpdate = true;
 }
 
 // A meeting room you can read from above: a framed glass box with a long table and eight chairs.
@@ -1832,7 +1859,8 @@ function dressProps() {
     return t;
   })();
   const poolMat = new THREE.MeshBasicMaterial({
-    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.24
+    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.24,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
   });
   const poolGeo = new THREE.PlaneGeometry(2.6, 2.0);
   // every warm pool in the room lives in ONE instanced mesh: the light on each desk top, the
@@ -1840,8 +1868,8 @@ function dressProps() {
   // material, so the whole lighting drama is a single draw call.
   const pools = [];
   for (const sp of spots) {
-    pools.push({ x: sp.x + 0.30, y: 0.7735, z: sp.z + 0.04, ry: sp.ry, s: 1.0 });          // desk top
-    pools.push({ x: sp.x + 0.30, y: 0.012, z: sp.z + 0.04, ry: sp.ry, s: 1.45 });          // floor pool
+    pools.push({ x: sp.x + 0.30, y: 0.784, z: sp.z + 0.04, ry: sp.ry, s: 1.0 });           // desk top
+
   }
   for (const sp of pendants) pools.push({ x: sp.x, y: 2.62, z: sp.z, ry: 0, s: 1.0, face: true });
   const pool = new THREE.InstancedMesh(poolGeo, poolMat, pools.length);
