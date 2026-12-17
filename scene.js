@@ -82,7 +82,7 @@ controls.enablePan = false;
 controls.minDistance = 3.2;
 controls.maxDistance = window.innerWidth <= 720 ? 64 : 17;   // the phone view holds the whole floor
 controls.minPolarAngle = 0.55;
-controls.maxPolarAngle = 1.45;
+controls.maxPolarAngle = 1.56;   // allows the 1.64 m eye-level home pose (1.45 clamped it up to 2.64 m)
 controls.autoRotate = false;   // a calm room: the camera does not drift on its own
 controls.autoRotateSpeed = 0.22;
 controls.update();
