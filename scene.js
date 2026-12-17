@@ -220,9 +220,51 @@ scene.add(fgChair);
 // the back wall gets its own wash: without it the PETO sign floats in a black void
 
 // a ceiling plane: the top of the frame is a surface, not nothing
+// The decision light is painted INTO this surface, not hung in front of it: a lit strip recessed in
+// the ceiling, running to the lamp over the decision desk, brightest at the desk end, with the
+// ceiling around it catching the spill. Two faces, swapped with the state.
+function ceilingFace(pending) {
+  const W = 1400, H = 1024;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#141920';
+  g.fillRect(0, 0, W, H);
+  if (pending) {
+    const px = (x) => ((x + 30) / 60) * W;
+    const py = (z) => ((22 - z) / 44) * H;
+    const x0 = px(-1.35), zA = py(5.4), zB = py(-9.2);
+    const wash = g.createLinearGradient(x0 - 96, 0, x0 + 96, 0);
+    wash.addColorStop(0, 'rgba(248,134,3,0)');
+    wash.addColorStop(0.5, 'rgba(252,198,3,0.05)');
+    wash.addColorStop(1, 'rgba(248,134,3,0)');
+    g.fillStyle = wash; g.fillRect(x0 - 96, zB, 192, zA - zB);
+    const wash2 = g.createLinearGradient(x0 - 34, 0, x0 + 34, 0);
+    wash2.addColorStop(0, 'rgba(248,134,3,0)');
+    wash2.addColorStop(0.5, 'rgba(252,198,3,0.13)');
+    wash2.addColorStop(1, 'rgba(248,134,3,0)');
+    g.fillStyle = wash2; g.fillRect(x0 - 34, zB, 68, zA - zB);
+    const core = g.createLinearGradient(0, zA, 0, zB);
+    core.addColorStop(0, 'rgba(255,247,222,0.98)');
+    core.addColorStop(0.3, 'rgba(252,205,60,0.86)');
+    core.addColorStop(0.75, 'rgba(248,134,3,0.34)');
+    core.addColorStop(1, 'rgba(248,134,3,0.08)');
+    g.fillStyle = core; g.fillRect(x0 - 3, zB, 6, zA - zB);
+    const pool = g.createRadialGradient(x0, zA, 2, x0, zA, 44);
+    pool.addColorStop(0, 'rgba(255,247,224,0.42)');
+    pool.addColorStop(1, 'rgba(252,198,3,0)');
+    g.fillStyle = pool;
+    g.beginPath(); g.arc(x0, zA, 44, 0, Math.PI * 2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+const CEILING_FACES = { pending: ceilingFace(true), quiet: ceilingFace(false) };
 const ceiling = new THREE.Mesh(
   new THREE.PlaneGeometry(60, 44),
-  new THREE.MeshBasicMaterial({ color: 0x141920 })   // flat: a ceiling plane, not a lit surface that falls to black
+  new THREE.MeshBasicMaterial({ color: 0xffffff, map: CEILING_FACES.quiet })
 );
 ceiling.rotation.x = Math.PI / 2;
 ceiling.position.y = 5.02;
@@ -256,6 +298,7 @@ archRoot.add(box(26, 0.07, 0.04, archLine, 0, 3.55, -9.97));
 // the corner takes an amber pool; with nothing waiting they are dark fittings. It is the same
 // pending_approval the counters and the chips read: lighting that says where the decision is.
 const DECISION = { on: null, line: null, globe: null, screen: null, screenMat: null };
+// the line is the ceiling texture now: nothing hangs in front of the ceiling
 // Two faces for the decision screen: the request that is waiting, and the quiet screen.
 function decisionScreenFace(pending) {
   const c = document.createElement('canvas');
@@ -287,12 +330,7 @@ function decisionScreenFace(pending) {
 }
 DECISION.faces = { pending: decisionScreenFace(true), quiet: decisionScreenFace(false) };
 DECISION.screenMat = new THREE.MeshBasicMaterial({ map: DECISION.faces.quiet });
-const decisionLineMat = new THREE.MeshBasicMaterial({ color: 0x1b2029 });
 const decisionGlobeMat = new THREE.MeshStandardMaterial({ color: 0x2a2e37, roughness: 0.4, metalness: 0.1, emissive: 0x000000, emissiveIntensity: 1 });
-DECISION.line = box(0.07, 0.022, 10.6, decisionLineMat, -1.35, 4.72, -0.9);
-DECISION.line.castShadow = false; DECISION.line.receiveShadow = false;
-DECISION.line.userData.keep = true;
-archRoot.add(DECISION.line);
 const decisionRod = box(0.018, 0.82, 0.018, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), -1.35, 4.62, 4.35);
 decisionRod.userData.keep = true;
 archRoot.add(decisionRod);
@@ -308,7 +346,8 @@ function setDecisionLight(on) {
     DECISION.screenMat.map = on ? DECISION.faces.pending : DECISION.faces.quiet;
     DECISION.screenMat.needsUpdate = true;
   }
-  decisionLineMat.color.setHex(on ? 0xfcc603 : 0x1b2029);
+  ceiling.material.map = on ? CEILING_FACES.pending : CEILING_FACES.quiet;
+  ceiling.material.needsUpdate = true;
   decisionGlobeMat.color.setHex(on ? 0xffd68a : 0x2a2e37);
   decisionGlobeMat.emissive.setHex(on ? 0xfcc603 : 0x000000);
   decisionGlobeMat.emissiveIntensity = on ? 2.6 : 1;
@@ -456,6 +495,7 @@ void dust;
 
 // ---------------------------------------------------------------- desk + person
 const deskGeoCache = {};
+const MON_BACK = new THREE.MeshStandardMaterial({ color: 0x0d1016, roughness: 0.85, metalness: 0.12 });
 
 function screenTexture(emp) {
   const c = document.createElement('canvas');
@@ -996,7 +1036,9 @@ function makeDesk(emp, index, pos, rotY) {
   mon.rotation.y = Math.PI - 0.62;
   const standBase = box(0.26, 0.02, 0.18, M.metal, 0, 0.77, 0);
   const stand = box(0.05, 0.15, 0.05, M.metal, 0, 0.845, 0);
-  const frame = box(0.86, 0.46, 0.03, M.dark, 0, 1.05, 0);
+  // the back of a monitor is a dark shell, not a lit grey slab: the row reads as worked-in, and the
+  // light in the row comes from the lamps and the desks instead
+  const frame = box(0.86, 0.46, 0.03, MON_BACK, 0, 1.05, 0);
   mon.add(standBase, stand, frame);
 
   const tex = screenTexture(emp);
@@ -1150,9 +1192,9 @@ function addWalker() {
 // A room with a table and nobody in it reads as an empty box. Two of the rigs sit at the table,
 // one on each side, so the room reads as a meeting from the eye camera.
 const MEETING_PEOPLE = [
-  { file: 'analyst.glb', seat: 'sit_chair_m.glb', dx: -0.35, dz: -0.98, yaw: 0, shade: 0x3C414B },
-  { file: 'editor.glb', seat: 'sit_chair_m.glb', dx: 0.62, dz: -0.98, yaw: 0, shade: 0x4A505C },
-  { file: 'dev.glb', seat: 'sit_desk_f.glb', dx: 0.4, dz: 0.98, yaw: Math.PI, shade: 0x2E323A }
+  { file: 'analyst.glb', seat: 'sit_chair_m.glb', dx: -0.3, dz: -0.66, yaw: 0, shade: 0x3C414B },
+  { file: 'editor.glb', seat: 'sit_chair_m.glb', dx: 0.4, dz: -0.66, yaw: 0, shade: 0x4A505C },
+  { file: 'dev.glb', seat: 'sit_desk_f.glb', dx: 0.15, dz: 0.66, yaw: Math.PI, shade: 0x2E323A }
 ];
 function addMeetingPeople() {
   const u = (f) => (f.startsWith('/') ? f : './models/' + f);
@@ -1654,14 +1696,16 @@ const ZONE_TINT = [0x3a332b, 0x2b3140, 0x37342a, 0x2f333a];   // orange, blue, y
 const ZONE_STRIPE = [0xa8672a, 0x41639a, 0x94832c, 0x4a5260];
 // The meeting room is a room on the floor, not a plan behind the back wall: glass walls, a long
 // table, chairs and a screen, to the right of the centre aisle and in the home view.
-const MEETING = { x: 0, z: -7.2, w: 3.0, d: 3.0, h: 2.12 };
+const MEETING = { x: 0, z: -8.7, w: 2.6, d: 2.2, h: 2.12 };
+// the second desk row stands one step up, on a platform either side of the aisle
+const DECK = { h: 0.18, z: -8.3, w: 3.2, d: 2.8, x: 3.4 };
 const PLAY = { x: 5.6, z: -17.4, w: 7.6, d: 5.2 };
 const MEETING_CHAIRS = (() => {
   const out = [];
   // three a side, tucked to the table that is actually in the room
-  for (const dx of [-0.78, 0.05, 0.85]) {
-    out.push({ x: MEETING.x + dx, z: MEETING.z + 0.92, ry: Math.PI });
-    out.push({ x: MEETING.x + dx, z: MEETING.z - 0.92, ry: 0 });
+  for (const dx of [-0.55, 0.05, 0.62]) {
+    out.push({ x: MEETING.x + dx, z: MEETING.z + 0.66, ry: Math.PI });
+    out.push({ x: MEETING.x + dx, z: MEETING.z - 0.66, ry: 0 });
   }
   return out;
 })();
@@ -1683,8 +1727,8 @@ const LAYOUT = [
   { x: -1.8, z: -3.7, ry: 0, zone: 0 },     // design, aisle
   { x: 1.8, z: -3.7, ry: 0, zone: 1 },      // engineering, aisle
   { x: 3.4, z: -3.7, ry: 0, zone: 1 },      // engineering, inner
-  { x: -2.9, z: -8.3, ry: 0, zone: 2 },     // content: stepped out from behind the front row,
-  { x: 2.9, z: -8.3, ry: 0, zone: 3 }       // operations: so both read as whole people at 390
+  { x: -2.9, z: -8.3, ry: 0, zone: 2, y: 0.18 },   // content: one step up, and stepped out from
+  { x: 2.9, z: -8.3, ry: 0, zone: 3, y: 0.18 }     // operations: behind the front row, so both read
 ];
 // Every other slot is architecture, never a desk: growth stations and archive racks.
 const EMPTY_SPOTS = ZONE_SLOTS.filter((sp) => !LAYOUT.some((l) => Math.hypot(l.x - sp.x, l.z - sp.z) < 1.55));
@@ -1779,6 +1823,7 @@ function buildFloorPlan() {
   buildZoneCluster(8.0, -9.4, true);
   // the far meeting room and the play corner sit behind the back wall: the eye-level home view
   // cannot see them, so they are not drawn there. The overhead view still gets them.
+  buildDepthLayers();
   buildMeetingRoomInFrame();
   farRooms = new THREE.Group();
   buildPlayCorner(farRooms);
@@ -1862,6 +1907,22 @@ function buildReviewCorner() {
   g.add(box(0.06, 0.012, 1.9, markMat, -0.98, 0.03, 0.29));
   g.add(box(0.06, 0.012, 1.9, markMat, 0.98, 0.03, 0.29));
   g.add(box(0.34, 0.012, 0.06, amber, 0.83, 0.032, -0.66));
+  // the decision lane: a floor marking that runs from the bottom edge of the frame to the desk,
+  // with a threshold where the area starts, so the foreground is a place and not a plane
+  const threshMat = new THREE.MeshLambertMaterial({ color: 0x3c4557 });
+  g.add(box(2.6, 0.012, 0.4, threshMat, 0.85, 0.028, 5.9));
+  g.add(box(2.6, 0.01, 0.07, markMat, 0.85, 0.028, 5.58));
+  g.add(box(0.34, 0.014, 0.1, amber, -0.32, 0.031, 5.9));
+  g.add(box(0.34, 0.014, 0.1, amber, 2.0, 0.031, 5.9));
+  // a document trolley beside the waiting bench: the decision area has work waiting in it
+  g.add(box(0.52, 0.02, 0.44, M.metal, 1.5, 0.46, 2.35));
+  g.add(box(0.52, 0.02, 0.44, M.metal, 1.5, 0.2, 2.35));
+  for (const [dx, dz] of [[-0.22, -0.18], [0.22, -0.18], [-0.22, 0.18], [0.22, 0.18]]) {
+    g.add(box(0.035, 0.46, 0.035, M.metal, 1.5 + dx, 0.23, 2.35 + dz));
+  }
+  for (let i = 0; i < 3; i++) {
+    g.add(box(0.34, 0.03, 0.28, new THREE.MeshStandardMaterial({ color: 0x8e8a80, roughness: 0.95 }), 1.5, 0.485 + i * 0.032, 2.35));
+  }
   // the waiting bench in front of it
   const benchMat = new THREE.MeshLambertMaterial({ color: 0x141a21 });
   g.add(box(1.3, 0.07, 0.38, benchMat, 0.1, 0.42, 2.35));
@@ -1956,6 +2017,44 @@ function buildPartitions() {
   deskRoot.add(mm);
 }
 
+// Depth, in layers: the front row on the floor, a second row one step up on two platforms either
+// side of the aisle, and a low glass rail between the rows that the eye sees straight through. The
+// pod then sits behind both, at the head of the aisle.
+function buildDepthLayers() {
+  const g = new THREE.Group();
+  const deckMat = new THREE.MeshLambertMaterial({ color: 0x272e39 });
+  const nosing = new THREE.MeshLambertMaterial({ color: 0x4b5563 });
+  for (const sx of [-DECK.x, DECK.x]) {
+    g.add(box(DECK.w, DECK.h, DECK.d, deckMat, sx, DECK.h / 2, DECK.z));
+    // a lit nosing on the front edge: the step reads as a step, not a change of tint
+    g.add(box(DECK.w, 0.02, 0.08, nosing, sx, DECK.h + 0.005, DECK.z + DECK.d / 2));
+  }
+  // a low rail between the rows: glass at 0.8 m, posts at each end, a gap at the aisle
+  const railGlass = [];
+  const railPost = [];
+  for (const sx of [-1, 1]) {
+    const x0 = sx * 1.45, x1 = sx * 5.1;
+    const w = Math.abs(x1 - x0), cx = (x0 + x1) / 2;
+    const gg = new THREE.BoxGeometry(w, 0.62, 0.04);
+    gg.translate(cx, 0.45, -6.4);
+    railGlass.push(gg);
+    for (const px of [x0, cx, x1]) {
+      const pg = new THREE.BoxGeometry(0.06, 0.82, 0.06);
+      pg.translate(px, 0.41, -6.4);
+      railPost.push(pg);
+    }
+    const tg = new THREE.BoxGeometry(w, 0.05, 0.07);
+    tg.translate(cx, 0.79, -6.4);
+    railPost.push(tg);
+  }
+  g.add(new THREE.Mesh(mergeGeometries(railGlass, false), M.glass));
+  const pm = new THREE.Mesh(mergeGeometries(railPost, false), M.metal);
+  pm.castShadow = true;
+  g.add(pm);
+  mergeDeskMeshes(g);
+  deskRoot.add(g);
+}
+
 // The meeting room, in the frame: a glass box you could walk into. The door is an opening on the
 // aisle side, facing the camera; inside are the long table, the chairs and a screen on the far
 // wall. Same furniture language as the desks, so it reads as part of the floor.
@@ -2002,23 +2101,23 @@ function buildMeetingRoomInFrame() {
   g.add(rf);
 
   // the long table: a dark top, two column legs, a stretcher
-  g.add(box(2.2, 0.08, 1.05, M.deskTop, 0, 0.735, 0));
-  g.add(box(2.0, 0.03, 0.9, M.dark, 0, 0.685, 0));
-  for (const lx of [-0.8, 0.8]) {
-    g.add(box(0.12, 0.66, 0.66, M.metal, lx, 0.33, 0));
-    g.add(box(0.16, 0.04, 0.84, M.metal, lx, 0.02, 0));
+  g.add(box(1.8, 0.08, 0.9, M.deskTop, 0, 0.735, 0));
+  g.add(box(1.64, 0.03, 0.76, M.dark, 0, 0.685, 0));
+  for (const lx of [-0.62, 0.62]) {
+    g.add(box(0.12, 0.66, 0.6, M.metal, lx, 0.33, 0));
+    g.add(box(0.16, 0.04, 0.76, M.metal, lx, 0.02, 0));
   }
-  g.add(box(1.44, 0.06, 0.1, M.metal, 0, 0.22, 0));
+  g.add(box(1.1, 0.06, 0.1, M.metal, 0, 0.22, 0));
 
   // a screen on the far wall, and two light bars in the ceiling of the room
-  g.add(box(1.52, 0.88, 0.06, M.dark, 0.52, 1.42, -D2 + 0.08));
-  g.add(box(1.38, 0.74, 0.02, new THREE.MeshBasicMaterial({ color: 0x1e3550 }), 0.52, 1.42, -D2 + 0.12));
+  g.add(box(1.26, 0.82, 0.06, M.dark, 0.44, 1.42, -D2 + 0.08));
+  g.add(box(1.14, 0.68, 0.02, new THREE.MeshBasicMaterial({ color: 0x1e3550 }), 0.44, 1.42, -D2 + 0.12));
   const barMat = new THREE.MeshBasicMaterial({ color: 0xf2f7ff });
   for (const bx of [-0.9, 0.9]) g.add(box(1.0, 0.05, 0.16, barMat, bx, H - 0.09, 0));
 
   // a board on the far wall, beside the screen
-  g.add(box(0.86, 0.66, 0.05, M.metal, -0.92, 1.38, -D2 + 0.06));
-  g.add(box(0.74, 0.54, 0.02, new THREE.MeshStandardMaterial({ color: 0xcfd6de, roughness: 0.9 }), -0.92, 1.38, -D2 + 0.10));
+  g.add(box(0.68, 0.62, 0.05, M.metal, -0.8, 1.4, -D2 + 0.06));
+  g.add(box(0.58, 0.5, 0.02, new THREE.MeshStandardMaterial({ color: 0xcfd6de, roughness: 0.9 }), -0.8, 1.4, -D2 + 0.10));
 
   // a plant in the near corner: the one thing that reads as "a room" at this distance
   const px0 = -W2 + 0.6, pz0 = D2 - 0.65;
@@ -2195,6 +2294,7 @@ async function dressChairs() {
   const spots = DESKS.map((d) => ({
     x: d.group.position.x - 0.56 * Math.sin(d.group.rotation.y),
     z: d.group.position.z - 0.56 * Math.cos(d.group.rotation.y),
+    y: d.group.position.y,
     ry: d.group.rotation.y
   })).concat(MEETING_CHAIRS);
   const dummy = new THREE.Object3D();
@@ -2205,7 +2305,7 @@ async function dressChairs() {
     inst.castShadow = true;
     inst.receiveShadow = true;
     spots.forEach((sp, i) => {
-      dummy.position.set(sp.x, 0, sp.z);
+      dummy.position.set(sp.x, sp.y || 0, sp.z);
       dummy.rotation.set(0, sp.ry, 0);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -2240,7 +2340,7 @@ function dressProps() {
 
   // orange articulated desk lamp: base, upright, shade. The shade is emissive, so each desk has
   // its own pool of light without paying for a real light per desk.
-  const lampOrange = new THREE.MeshStandardMaterial({ color: 0xf88603, roughness: 0.45, metalness: 0.25, emissive: 0xf88603, emissiveIntensity: 0.10 });
+  const lampOrange = new THREE.MeshStandardMaterial({ color: 0xf88603, roughness: 0.45, metalness: 0.25, emissive: 0xf88603, emissiveIntensity: 0.55 });
   const lampDark = new THREE.MeshStandardMaterial({ color: 0x3b3f47, roughness: 0.5, metalness: 0.6 });
   const glow = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const base = new THREE.CylinderGeometry(0.075, 0.085, 0.02, 16);
@@ -2289,7 +2389,7 @@ function dressProps() {
     return t;
   })();
   const poolMat = new THREE.MeshBasicMaterial({
-    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.24,
+    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.46,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
   });
   const poolGeo = new THREE.PlaneGeometry(2.6, 2.0);
@@ -2335,7 +2435,7 @@ function buildDesks(employees) {
   dressProps();
   employees.forEach((emp, i) => {
     const l = LAYOUT[i % LAYOUT.length];
-    const pos = new THREE.Vector3(l.x, 0, l.z);
+    const pos = new THREE.Vector3(l.x, l.y || 0, l.z);
     const desk = makeDesk(emp, i, pos, l.ry);
     deskRoot.add(desk.group);
     DESKS.push(desk);
@@ -2494,22 +2594,27 @@ function layoutTags() {
   // people before zones, then nearest first: the label that matters most keeps its place
   items.sort((a, b) => (b.rank - a.rank) || (a.depth - b.depth));
   const PAD = 2;
+  // A label that would land on another one is nudged before it is dropped: every person keeps a
+  // name in the frame, and only a label with nowhere left to go is hidden.
+  const NUDGES = [[0, 0], [0, -24], [0, 24], [-38, 0], [38, 0], [0, -48], [-38, -24], [38, -24], [0, 48]];
   for (const it of items) {
     const w = parseFloat(it.el.dataset.w) || it.el.offsetWidth || 60;
     const h = parseFloat(it.el.dataset.h) || it.el.offsetHeight || 18;
-    // every label stays inside the viewport with a margin: a zone name half off the screen
-    // reads as a bug, so it is clamped rather than dropped
     const M = 10;
-    it.x = Math.min(Math.max(it.x, M + w / 2), W - M - w / 2);
-    it.y = Math.min(Math.max(it.y, M + h), H - M);
-    const box = it.centre
-      ? { l: it.x - w / 2, r: it.x + w / 2, t: it.y - h / 2, b: it.y + h / 2 }
-      : { l: it.x - w / 2, r: it.x + w / 2, t: it.y - h, b: it.y };
-    let clash = false;
-    for (const o of placedBoxes) {
-      if (box.l - PAD < o.r && box.r + PAD > o.l && box.t - PAD < o.b && box.b + PAD > o.t) { clash = true; break; }
+    let box = null;
+    for (const [dx, dy] of NUDGES) {
+      const cx = Math.min(Math.max(it.x + dx, M + w / 2), W - M - w / 2);
+      const cy = Math.min(Math.max(it.y + dy, M + h), H - M);
+      const b = it.centre
+        ? { l: cx - w / 2, r: cx + w / 2, t: cy - h / 2, b: cy + h / 2 }
+        : { l: cx - w / 2, r: cx + w / 2, t: cy - h, b: cy };
+      let clash = false;
+      for (const o of placedBoxes) {
+        if (b.l - PAD < o.r && b.r + PAD > o.l && b.t - PAD < o.b && b.b + PAD > o.t) { clash = true; break; }
+      }
+      if (!clash) { box = b; it.x = cx; it.y = cy; break; }
     }
-    if (clash) { it.el.style.opacity = '0'; continue; }
+    if (!box) { it.el.style.opacity = '0'; continue; }
     placedBoxes.push(box);
     it.el.style.opacity = it.rank ? '1' : '0.92';
     const tr = it.centre ? 'translate(-50%,-50%)' : 'translate(-50%,-100%)';
