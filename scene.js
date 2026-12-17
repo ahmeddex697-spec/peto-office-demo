@@ -2022,12 +2022,34 @@ function buildPartitions() {
 // pod then sits behind both, at the head of the aisle.
 function buildDepthLayers() {
   const g = new THREE.Group();
+  const shadowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    const rad = ctx.createRadialGradient(128, 128, 10, 128, 128, 124);
+    rad.addColorStop(0, 'rgba(0,0,0,0.62)');
+    rad.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+    rad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 256, 256);
+    return new THREE.CanvasTexture(c);
+  })();
+  const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false });
+  const deckShadow = (dx, dy, dz) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 2.3), shadowMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(dx, dy, dz);
+    m.renderOrder = 1;
+    return m;
+  };
   const deckMat = new THREE.MeshLambertMaterial({ color: 0x272e39 });
   const nosing = new THREE.MeshLambertMaterial({ color: 0x4b5563 });
   for (const sx of [-DECK.x, DECK.x]) {
     g.add(box(DECK.w, DECK.h, DECK.d, deckMat, sx, DECK.h / 2, DECK.z));
     // a lit nosing on the front edge: the step reads as a step, not a change of tint
     g.add(box(DECK.w, 0.02, 0.08, nosing, sx, DECK.h + 0.005, DECK.z + DECK.d / 2));
+    // the desk on the platform casts its own shadow: the floor bake cannot reach up here
+    g.add(deckShadow(sx + 0.3, DECK.h + 0.006, DECK.z + 0.05));
   }
   // a low rail between the rows: glass at 0.8 m, posts at each end, a gap at the aisle
   const railGlass = [];
