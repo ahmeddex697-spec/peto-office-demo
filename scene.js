@@ -68,7 +68,7 @@ function homeView() {
   const w = window.innerWidth, h = window.innerHeight;
   // eye level: the faces have to read, not the tops of heads
   // standing height down the centre aisle: the six desks, the two far zones and the ceiling
-  if (w <= 720) return { pos: new THREE.Vector3(0, 2.45, 15.2), target: new THREE.Vector3(0, 1.00, -7.4) };
+  if (w <= 720) return { pos: new THREE.Vector3(0, 2.75, 16.5), target: new THREE.Vector3(0, -0.60, -7.6) };
   return { pos: new THREE.Vector3(-2.80, 1.66, 7.05), target: new THREE.Vector3(0.45, 0.98, -0.5) };
 }
 let HOME_POS = homeView().pos;
