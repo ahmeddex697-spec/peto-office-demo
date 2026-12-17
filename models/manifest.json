@@ -1,0 +1,71 @@
+{
+ "_readme": "Add a model without touching scene code: drop the .glb in public/models/ and add a row keyed by employee_id. All fields are optional except file.",
+ "_fields": {
+  "file": "file name inside public/models/ (or an absolute path)",
+  "scale": "number, default 1 (models are metres; cm exports are auto-corrected)",
+  "y": "metres added to the seated position",
+  "z": "metres added to the seated position (negative = further behind the desk)",
+  "yaw": "radians; use if the rig does not face +Z",
+  "pose": "seated | stand | lean | standing | auto",
+  "clip": "clip name to play; default auto (idle/rest/breath/sit, else longest)",
+  "chair": "false hides the procedural chair",
+  "seat": "file name of a seated clip glb in public/models/ (same rig); overrides the hand-built seated pose",
+  "walk": "optional: animation-only glb played on this rig while the model is carried along a path"
+ },
+ "models": {
+  "aya": {
+   "file": "designer.glb",
+   "seat": "sit_desk_f.glb",
+   "pose": "seated"
+  },
+  "karim": {
+   "file": "dev.glb",
+   "seat": "sit_chair_m.glb",
+   "pose": "seated"
+  },
+  "nour": {
+   "file": "analyst.glb",
+   "pose": "lean"
+  },
+  "omar": {
+   "file": "editor.glb",
+   "seat": "sit_chair_m.glb",
+   "pose": "seated"
+  },
+  "salma": {
+   "file": "owner.glb",
+   "pose": "stand",
+   "clip": "m_gestic_talk_neutral_04",
+   "yaw": -0.9
+  },
+  "ziad": {
+   "file": "ops.glb",
+   "pose": "stand",
+   "clip": "m_gestic_talk_neutral_04",
+   "yaw": 1.1
+  },
+  "__walker": {
+   "file": "editor.glb",
+   "clip": "walk_m_mocap.glb",
+   "tint": "#8f9aa8",
+   "from": -4.2,
+   "to": -2.4,
+   "z": -6.4,
+   "speed": 0.75,
+   "_note": "موظف واحد بيمشي في الممر الخلفي — الكليب in-place فالموديل بيتحرك على المسار"
+  }
+ },
+ "_roles": {
+  "owner": "Business_Female_02 -> owner.glb (مالك)",
+  "dev": "Male_Adult_08 -> dev.glb (مطوّر)",
+  "designer": "Female_Adult_05 -> designer.glb (مصمم)",
+  "analyst": "Male_Adult_13 -> analyst.glb (محلل)",
+  "editor": "Male_Adult_15 -> editor.glb (محرر)",
+  "ops": "Female_Adult_09 -> ops.glb (أوبس)"
+ },
+ "_walker_options": {
+  "walk_m_mocap.glb": "موكاب خالص (الافتراضي)",
+  "walk_m_v2.glb": "موكاب + طبقة إيد 15°",
+  "walk_f_v2.glb": "النسائي بنفس الطبقة"
+ }
+}

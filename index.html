@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>PETO — المكتب الحي</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="./style.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./assets/three/three.module.js",
+    "three/addons/": "./assets/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="grade" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">PETO</span>
+    <span class="sub">المكتب الحي</span>
+  </div>
+  <div class="room" id="roomStatus">
+    <span class="dot"></span>
+    <span id="roomLabel">بيقرأ الحالة…</span>
+  </div>
+  <div class="counts" id="counts"></div>
+  <div class="meta">
+    <span class="badge" id="sourceBadge" title="">…</span>
+    <span class="stamp" id="stamp"></span>
+    <button id="refreshBtn" class="ghost" type="button" title="تحديث فوري">تحديث</button>
+  </div>
+</header>
+
+<div class="chips" id="chips"></div>
+
+<div class="hint" id="hint">اسحب للف الكاميرا · دوس على أي موظف يفتح شغله</div>
+
+<aside class="panel" id="panel" aria-hidden="true">
+  <div class="panel-head">
+    <div>
+      <h2 id="pName">—</h2>
+      <p id="pRole">—</p>
+    </div>
+    <button id="pClose" class="ghost close" type="button" aria-label="قفل">×</button>
+  </div>
+  <div class="panel-body">
+    <div class="state-row"><span class="chip" id="pState">—</span><span class="prog-wrap"><span class="prog" id="pProg"></span></span></div>
+    <h3>الشغل الحالي</h3>
+    <p id="pTask" class="task">—</p>
+    <p id="pStep" class="step">—</p>
+    <h3>الأثر</h3>
+    <ul id="pArtifacts" class="artifacts"></ul>
+    <h3>آخر حركة</h3>
+    <ul id="pEvents" class="events"></ul>
+    <p id="pRef" class="ref"></p>
+  </div>
+  <div class="panel-foot">
+    <button id="pBack" class="primary" type="button">رجوع للمكتب</button>
+    <a id="pOpen" class="ghost" target="_blank" rel="noopener" hidden>افتح الشغل</a>
+  </div>
+</aside>
+
+<div class="loading" id="loading"><span>بتحميل المشهد…</span></div>
+
+<script type="module" src="./scene.js"></script>
+</body>
+</html>

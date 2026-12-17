@@ -1,0 +1,74 @@
+{
+  "mode": "public",
+  "snapshot": true,
+  "generated_at": "2026-12-17T20:45:13.134Z",
+  "total": 6,
+  "counts": {
+    "working": 4,
+    "awaiting_approval": 1,
+    "done": 1,
+    "idle": 0
+  },
+  "employees": [
+    {
+      "employee_id": "seat-1",
+      "desk": 0,
+      "state": "public",
+      "model": "designer.glb",
+      "seat": "sit_desk_f.glb",
+      "pose": "seated",
+      "clip": null,
+      "yaw": null
+    },
+    {
+      "employee_id": "seat-2",
+      "desk": 1,
+      "state": "public",
+      "model": "dev.glb",
+      "seat": "sit_chair_m.glb",
+      "pose": "seated",
+      "clip": null,
+      "yaw": null
+    },
+    {
+      "employee_id": "seat-3",
+      "desk": 2,
+      "state": "public",
+      "model": "analyst.glb",
+      "seat": null,
+      "pose": "lean",
+      "clip": null,
+      "yaw": null
+    },
+    {
+      "employee_id": "seat-4",
+      "desk": 3,
+      "state": "public",
+      "model": "editor.glb",
+      "seat": "sit_chair_m.glb",
+      "pose": "seated",
+      "clip": null,
+      "yaw": null
+    },
+    {
+      "employee_id": "seat-5",
+      "desk": 4,
+      "state": "public",
+      "model": "owner.glb",
+      "seat": null,
+      "pose": "stand",
+      "clip": "m_gestic_talk_neutral_04",
+      "yaw": -0.9
+    },
+    {
+      "employee_id": "seat-6",
+      "desk": 5,
+      "state": "public",
+      "model": "ops.glb",
+      "seat": null,
+      "pose": "stand",
+      "clip": "m_gestic_talk_neutral_04",
+      "yaw": 1.1
+    }
+  ]
+}

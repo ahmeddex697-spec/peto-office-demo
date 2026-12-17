@@ -1,0 +1,207 @@
+{
+ "version": 1,
+ "generated": "2026-12-17T15:22:28+02:00",
+ "license": {
+  "name": "MIT",
+  "copyright": "Copyright (c) 2020 Microsoft",
+  "file": "LICENSE.md",
+  "repo": "https://github.com/microsoft/Microsoft-Rocketbox"
+ },
+ "rig": {
+  "skeleton": "Rocketbox Bip01",
+  "upAxis": "Y",
+  "units": "meters",
+  "origin": "between the feet",
+  "note": "Animation clips bind by bone name. Same rig for all six models."
+ },
+ "usage": {
+  "three.js": "mixer.clipAction(THREE.AnimationClip.findByName(gltf.animations, id)).play() — or load the clip glb and mixer.clipAction(clip, avatarRoot).play()",
+  "walk": "clip is in-place (no horizontal root motion): move the model along its path and play the loop"
+ },
+ "models": [
+  {
+   "id": "Female_Adult_05",
+   "file": "Female_Adult_05.glb",
+   "bytes": 1057712,
+   "megabytes": 1.01,
+   "triangles": 8288,
+   "gender": "female",
+   "clips": [
+    "f_idle_waiting_02",
+    "m_gestic_talk_neutral_04"
+   ],
+   "source": "Microsoft Rocketbox (MIT) — Assets/Avatars/..."
+  },
+  {
+   "id": "Male_Adult_08",
+   "file": "Male_Adult_08.glb",
+   "bytes": 898948,
+   "megabytes": 0.86,
+   "triangles": 7364,
+   "gender": "male",
+   "clips": [
+    "f_idle_waiting_02",
+    "m_gestic_talk_neutral_04"
+   ],
+   "source": "Microsoft Rocketbox (MIT) — Assets/Avatars/..."
+  },
+  {
+   "id": "Male_Adult_13",
+   "file": "Male_Adult_13.glb",
+   "bytes": 865832,
+   "megabytes": 0.83,
+   "triangles": 6710,
+   "gender": "male",
+   "clips": [
+    "f_idle_waiting_02",
+    "m_gestic_talk_neutral_04"
+   ],
+   "source": "Microsoft Rocketbox (MIT) — Assets/Avatars/..."
+  },
+  {
+   "id": "Male_Adult_15",
+   "file": "Male_Adult_15.glb",
+   "bytes": 984508,
+   "megabytes": 0.94,
+   "triangles": 7292,
+   "gender": "male",
+   "clips": [
+    "f_idle_waiting_02",
+    "m_gestic_talk_neutral_04"
+   ],
+   "source": "Microsoft Rocketbox (MIT) — Assets/Avatars/..."
+  },
+  {
+   "id": "Female_Adult_09",
+   "file": "Female_Adult_09.glb",
+   "bytes": 1075896,
+   "megabytes": 1.03,
+   "triangles": 9032,
+   "gender": "female",
+   "clips": [
+    "f_idle_waiting_02",
+    "m_gestic_talk_neutral_04"
+   ],
+   "source": "Microsoft Rocketbox (MIT) — Assets/Avatars/..."
+  },
+  {
+   "id": "Business_Female_02",
+   "file": "Business_Female_02.glb",
+   "bytes": 1133760,
+   "megabytes": 1.08,
+   "triangles": 8640,
+   "gender": "female",
+   "clips": [
+    "f_idle_waiting_02",
+    "m_gestic_talk_neutral_04"
+   ],
+   "source": "Microsoft Rocketbox (MIT) — Assets/Avatars/..."
+  }
+ ],
+ "clips": [
+  {
+   "id": "walk_m",
+   "file": "walk_m.glb",
+   "bytes": 132336,
+   "kind": "walk",
+   "durationSec": 1.54,
+   "loop": true,
+   "inPlace": true,
+   "meshes": 0,
+   "sourceClip": "m_walk_stroll_01",
+   "sourceRepo": "https://github.com/microsoft/Microsoft-Rocketbox",
+   "armSwing": {
+    "type": "procedural",
+    "amplitudeDeg": 15,
+    "axis": "upper arm local X",
+    "note": "sine layer added on top of the mocap clip; walk_m_mocap.glb is the same clip without it"
+   }
+  },
+  {
+   "id": "walk_m_mocap",
+   "file": "walk_m_mocap.glb",
+   "bytes": 132336,
+   "kind": "walk",
+   "durationSec": 1.54,
+   "loop": true,
+   "inPlace": true,
+   "meshes": 0,
+   "sourceClip": "m_walk_stroll_01",
+   "sourceRepo": "https://github.com/microsoft/Microsoft-Rocketbox"
+  },
+  {
+   "id": "walk_f",
+   "file": "walk_f.glb",
+   "bytes": 111920,
+   "kind": "walk",
+   "durationSec": 1.17,
+   "loop": true,
+   "inPlace": true,
+   "meshes": 0,
+   "sourceClip": "f_walk_neutral_02",
+   "sourceRepo": "https://github.com/microsoft/Microsoft-Rocketbox",
+   "armSwing": {
+    "type": "procedural",
+    "amplitudeDeg": 15,
+    "axis": "upper arm local X",
+    "note": "sine layer added on top of the mocap clip; walk_m_mocap.glb is the same clip without it"
+   }
+  },
+  {
+   "id": "sit_chair_m",
+   "file": "sit_chair_m.glb",
+   "bytes": 219392,
+   "kind": "sit",
+   "durationSec": 3.96,
+   "loop": true,
+   "inPlace": true,
+   "meshes": 0,
+   "sourceClip": "m_sit_chair_idle_neutral_01",
+   "sourceRepo": "https://github.com/microsoft/Microsoft-Rocketbox"
+  },
+  {
+   "id": "sit_desk_m",
+   "file": "sit_desk_m.glb",
+   "bytes": 226860,
+   "kind": "sit",
+   "durationSec": 3.96,
+   "loop": true,
+   "inPlace": true,
+   "meshes": 0,
+   "sourceClip": "m_sit_table_idle_neutral_01",
+   "sourceRepo": "https://github.com/microsoft/Microsoft-Rocketbox"
+  },
+  {
+   "id": "sit_desk_f",
+   "file": "sit_desk_f.glb",
+   "bytes": 228688,
+   "kind": "sit",
+   "durationSec": 3.96,
+   "loop": true,
+   "inPlace": true,
+   "meshes": 0,
+   "sourceClip": "f_sit_table_idle_neutral_01",
+   "sourceRepo": "https://github.com/microsoft/Microsoft-Rocketbox"
+  }
+ ],
+ "bindNote": "Clip files carry the avatar bone naming (Bip01_LCalf...), no mesh inside. Load and bind to any of the six models by name.",
+ "hairFix": {
+  "date": "2026-12-17",
+  "what": "Removed the avatar's own hair-opacity card mesh (material *_opacity) which rendered as hard dark shards over the face in three.js. Solid hair geometry kept.",
+  "effect": "scene files carry the same fix; sizes dropped 0.3-0.7 MB"
+ },
+ "eyeFix": {
+  "date": "2026-12-17",
+  "what": "Gaze correction baked into the glb: rest rotation of Bip01_LEye/Bip01_REye and every eye-rotation keyframe in both clips rotated about the head-local Y axis by a per-avatar angle (Female_Adult_05 30deg, Female_Adult_09 30deg, Male_Adult_08 5deg, Male_Adult_13 5deg, Male_Adult_15 5deg, Business_Female_02 0deg).",
+  "why": "Rocketbox avatars do not look at the camera at rest; head direction is not gaze direction.",
+  "verified": "pupil centroid measured in the rendered image after bake matches the render-time correction."
+ },
+ "sceneNames": {
+  "01": "آية",
+  "02": "كريم",
+  "03": "نور",
+  "04": "عمر",
+  "05": "سلمى",
+  "06": "مريم"
+ }
+}

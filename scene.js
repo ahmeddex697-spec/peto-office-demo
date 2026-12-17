@@ -1,0 +1,2209 @@
+// PETO — المكتب الحي: مشهد Three.js حي
+// الحالة بتتقري من /api/state كل ٦ ثواني. الضغط على موظف يفتح شغله الحقيقي.
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createCompletionWatcher } from './alerts.js';
+
+// Public mode: counts only. ?public=1 reads the aggregate view, keeps the six figures, and drops
+// every per-person label, panel and alert so nothing on screen identifies an employee.
+const PUBLIC_MODE = true;              // static export: counts only, never the private view
+const SNAPSHOT = true;                 // the state below is one frozen file, not a live feed
+if (PUBLIC_MODE) {
+  // no per-person affordances in the public view
+  addEventListener('DOMContentLoaded', () => {
+    const hint = document.getElementById('hint');
+    if (hint) hint.textContent = 'عرض عام — أعداد بس · اسحب للف الكاميرا';
+  });
+}
+
+const STATE_COLOR = {
+  working: 0xf88603,
+  awaiting_approval: 0xfcc603,
+  needs_decision: 0xfcc603,
+  done: 0xd6d2c8,
+  idle: 0x7a8494
+};
+const STATE_AR = {
+  working: 'شغال',
+  awaiting_approval: 'محتاج قرار',
+  needs_decision: 'محتاج قرار',
+  done: 'خلص',
+  idle: 'فاضي'
+};
+const STATE_CSS = {
+  working: '#F88603',
+  awaiting_approval: '#FCC603',
+  needs_decision: '#FCC603',
+  done: '#D6D2C8',
+  idle: '#7A8494'
+};
+
+const AR_FONT = '"Cairo","Noto Sans Arabic","Noto Kufi Arabic","Segoe UI",Tahoma,sans-serif';
+
+// ---------------------------------------------------------------- renderer
+const canvas = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));   // 3x phones cost 9x the pixels
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07080c);
+scene.fog = new THREE.FogExp2(0x07080c, 0.038);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+if ('environmentIntensity' in scene) scene.environmentIntensity = 0.3;
+
+const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 200);
+function homeView() {
+  const w = window.innerWidth, h = window.innerHeight;
+  // eye level: the faces have to read, not the tops of heads
+  if (w <= 720) return { pos: new THREE.Vector3(-3.05, 1.30, 5.65), target: new THREE.Vector3(2.70, 1.10, -1.30) };
+  return { pos: new THREE.Vector3(-2.80, 1.66, 7.05), target: new THREE.Vector3(0.45, 0.98, -0.5) };
+}
+let HOME_POS = homeView().pos;
+let HOME_TARGET = homeView().target;
+camera.position.copy(HOME_POS);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(HOME_TARGET);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.minDistance = 3.2;
+controls.maxDistance = 17;
+controls.minPolarAngle = 0.55;
+controls.maxPolarAngle = 1.45;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.22;
+controls.update();
+
+// ---------------------------------------------------------------- lights
+RectAreaLightUniformsLib.init();
+
+scene.add(new THREE.HemisphereLight(0x5f6c86, 0x080a0f, 0.28));
+
+const key = new THREE.SpotLight(0xffb070, 760, 36, 0.95, 0.55, 1.8);
+key.position.set(-6.6, 7.2, 5.4);
+key.target.position.set(-1.0, 1.0, 0.2);
+key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+key.shadow.bias = -0.0006;
+key.shadow.radius = 3;
+scene.add(key, key.target);
+
+const key2 = new THREE.SpotLight(0xffc48c, 300, 32, 0.85, 0.6, 1.8);
+key2.position.set(6.4, 6.4, 4.8);
+key2.target.position.set(2.2, 1.0, 0.3);
+scene.add(key2, key2.target);
+
+
+// soft front light so faces read at phone size
+const frontFill = new THREE.RectAreaLight(0xa8c4ff, 6.5, 11, 2.6);
+frontFill.position.set(0, 2.4, 7.2);
+frontFill.lookAt(0, 1.1, 0);
+scene.add(frontFill);
+
+const ceilA = new THREE.RectAreaLight(0xfff0d8, 5.5, 9, 0.5);
+ceilA.position.set(-1.5, 4.15, -2.4);
+ceilA.rotation.x = -Math.PI / 2;
+scene.add(ceilA);
+
+// ---------------------------------------------------------------- materials
+const M = {
+  floor: new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 0.95, metalness: 0.04 }),
+  wall: new THREE.MeshStandardMaterial({ color: 0x080a0e, roughness: 0.97, metalness: 0.02 }),
+  slat: new THREE.MeshStandardMaterial({ color: 0x0a0c11, roughness: 0.92 }),
+  deskTop: new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.42, metalness: 0.12 }),
+  metal: new THREE.MeshStandardMaterial({ color: 0x2a2e37, roughness: 0.42, metalness: 0.85 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.62, metalness: 0.2 }),
+  glass: new THREE.MeshPhysicalMaterial({
+    color: 0xa9c2d6, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.13,
+    side: THREE.DoubleSide, depthWrite: false
+  }),
+  leaf: new THREE.MeshStandardMaterial({ color: 0x2c4a34, roughness: 0.85 }),
+  pot: new THREE.MeshStandardMaterial({ color: 0x2a2520, roughness: 0.8 })
+};
+
+function box(w, h, d, mat, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+// ---------------------------------------------------------------- room shell
+const FLOOR_Y = 0;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 44), M.floor);
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = FLOOR_Y;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// soft light pool under the desk arc
+const poolTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  const rad = g.createRadialGradient(256, 256, 30, 256, 256, 250);
+  rad.addColorStop(0, 'rgba(255,196,140,0.20)');
+  rad.addColorStop(0.55, 'rgba(255,180,120,0.07)');
+  rad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rad;
+  g.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const pool = new THREE.Mesh(
+  new THREE.PlaneGeometry(17, 11),
+  new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+);
+pool.rotation.x = -Math.PI / 2;
+pool.position.set(0, 0.012, 0.6);
+pool.material.opacity = 0.0;
+pool.visible = false; // warm additive pool removed: floor must stay dark and flat
+scene.add(pool);
+
+// dark apron over the foreground floor: the warm keys spill there and the floor must
+// read flat and dark, so an unlit gradient plane fades it out in front of the desks
+const apronTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 8; c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0, 'rgba(6,8,11,0)');
+  grd.addColorStop(0.55, 'rgba(6,8,11,0.34)');
+  grd.addColorStop(1, 'rgba(6,8,11,0.62)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 8, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const apron = new THREE.Mesh(
+  new THREE.PlaneGeometry(46, 6.4),
+  new THREE.MeshBasicMaterial({ map: apronTex, transparent: true, depthWrite: false })
+);
+apron.rotation.x = -Math.PI / 2;
+apron.position.set(0, 0.008, 5.1);
+apron.visible = false; // the floor must run to the bottom edge of the frame, not stop at a line
+scene.add(apron);
+
+// a rug under the row: the floor is otherwise a large dark plane with nothing to read
+const rug = new THREE.Mesh(
+  new THREE.PlaneGeometry(13.5, 6.2),
+  new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.98, metalness: 0 })
+);
+rug.rotation.x = -Math.PI / 2;
+rug.rotation.z = -0.19;
+rug.position.set(0.5, 0.004, 0.1);
+rug.receiveShadow = true;
+scene.add(rug);
+
+
+// a chair in the near foreground breaks the empty floor at the bottom of the frame
+const fgChair = new THREE.Group();
+const chairDark = new THREE.MeshStandardMaterial({ color: 0x1d2129, roughness: 0.72, metalness: 0.35 });
+fgChair.add(box(0.52, 0.07, 0.5, chairDark, 0, 0.46, 0));
+fgChair.add(box(0.52, 0.58, 0.07, chairDark, 0, 0.75, -0.22));
+for (const [dx, dz] of [[-0.22, -0.2], [0.22, -0.2], [-0.22, 0.2], [0.22, 0.2]]) {
+  fgChair.add(box(0.05, 0.46, 0.05, M.metal, dx, 0.23, dz));
+}
+fgChair.position.set(0.55, 0, 3.75);
+fgChair.rotation.y = -0.85;
+fgChair.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+scene.add(fgChair);
+
+// the back wall gets its own wash: without it the PETO sign floats in a black void
+
+// a ceiling plane: the top of the frame is a surface, not nothing
+const ceiling = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 44),
+  new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.96, metalness: 0 })
+);
+ceiling.rotation.x = Math.PI / 2;
+ceiling.position.y = 3.65;
+ceiling.receiveShadow = false;
+scene.add(ceiling);
+
+// back + side walls
+const backWall = box(34, 4.6, 0.4, M.wall, 0, 2.3, -10.2);
+scene.add(backWall);
+scene.add(box(0.4, 4.6, 26, M.wall, -12.4, 2.3, -2));
+scene.add(box(0.4, 4.6, 26, M.wall, 12.4, 2.3, -2));
+
+// wall slats for texture
+for (let i = 0; i < 34; i++) {
+  const s = box(0.16, 4.2, 0.1, M.slat, -12 + i * 0.73, 2.2, -9.95);
+  scene.add(s);
+}
+
+// right wall dressing: a wall screen, a shelf and a door, so the room reads as a room
+const wallScreen = box(0.08, 1.75, 3.1, new THREE.MeshStandardMaterial({ color: 0x0e141c, roughness: 0.5, emissive: 0x1b3550, emissiveIntensity: 0.55 }), 9.55, 2.05, -2.6);
+scene.add(wallScreen);
+scene.add(box(0.1, 1.95, 3.4, M.metal, 9.61, 2.05, -2.6));
+// a glass meeting-room wall closes the right side of the frame instead of leaving black
+const glass = new THREE.Mesh(
+  new THREE.PlaneGeometry(6.4, 3.1),
+  new THREE.MeshStandardMaterial({ color: 0x8fb4d8, transparent: true, opacity: 0.10, roughness: 0.08, metalness: 0, side: THREE.DoubleSide })
+);
+glass.position.set(8.6, 1.55, 1.4);
+glass.rotation.y = Math.PI / 2;
+scene.add(glass);
+scene.add(box(0.08, 3.15, 0.08, M.metal, 8.6, 1.58, 4.55));
+scene.add(box(0.08, 3.15, 0.08, M.metal, 8.6, 1.58, -1.75));
+scene.add(box(0.1, 0.1, 6.4, M.metal, 8.6, 3.1, 1.4));
+const shelfMat = new THREE.MeshStandardMaterial({ color: 0x2a2e37, roughness: 0.6, metalness: 0.3 });
+for (const [y, z] of [[1.35, 1.6], [1.95, 1.6]]) scene.add(box(0.45, 0.06, 2.6, shelfMat, 12.0, y, z));
+for (const [y, z, w] of [[1.45, 0.9, 0.5], [1.45, 1.7, 0.36], [2.05, 1.2, 0.42], [2.05, 2.0, 0.3]]) {
+  scene.add(box(0.34, 0.24, w, new THREE.MeshStandardMaterial({ color: 0x3b4250, roughness: 0.7 }), 12.0, y, z));
+}
+// a door on the back wall
+scene.add(box(1.3, 2.35, 0.12, new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.65, metalness: 0.2 }), 5.2, 1.17, -10.0));
+scene.add(box(1.5, 0.1, 0.16, M.metal, 5.2, 2.4, -10.0));
+scene.add(box(0.06, 0.06, 0.12, M.metal, 4.75, 1.1, -9.93));
+
+// PETO sign
+function signTexture() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 384;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  g.direction = 'ltr';
+  g.textAlign = 'center';
+  g.fillStyle = '#F88603';
+  g.font = '700 190px ' + AR_FONT;
+  g.fillText('PETO', 512, 210);
+  g.fillStyle = 'rgba(247,249,252,0.72)';
+  g.font = '600 44px ' + AR_FONT;
+  g.direction = 'rtl';
+  g.fillText('المكتب الحي', 512, 292);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const sign = new THREE.Mesh(
+  new THREE.PlaneGeometry(4.6, 1.72),
+  new THREE.MeshBasicMaterial({ map: signTexture(), transparent: true })
+);
+sign.position.set(0.2, 2.6, -9.72);
+scene.add(sign);
+
+
+// ---------------------------------------------------------------- meeting room
+function buildMeetingRoom(x, z) {
+  const g = new THREE.Group();
+  const W = 4.4, D = 3.4, H = 2.7;
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), M.glass);
+  glass.position.y = H / 2;
+  g.add(glass);
+
+  const frameMat = M.metal;
+  const edge = (w, h, d, px, py, pz) => {
+    const m = box(w, h, d, frameMat, px, py, pz);
+    g.add(m);
+  };
+  edge(W + 0.06, 0.06, 0.06, 0, H, D / 2); edge(W + 0.06, 0.06, 0.06, 0, H, -D / 2);
+  edge(0.06, 0.06, D, W / 2, H, 0); edge(0.06, 0.06, D, -W / 2, H, 0);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) edge(0.06, H, 0.06, sx * W / 2, H / 2, sz * D / 2);
+
+  // table + chairs
+  const table = box(2.6, 0.07, 1.1, M.deskTop, 0, 0.74, 0);
+  g.add(table);
+  g.add(box(0.1, 0.72, 0.1, M.metal, -1.1, 0.37, 0), box(0.1, 0.72, 0.1, M.metal, 1.1, 0.37, 0));
+  for (let i = 0; i < 4; i++) {
+    const cx = -0.9 + (i % 2) * 1.8;
+    const cz = i < 2 ? 0.95 : -0.95;
+    g.add(box(0.5, 0.06, 0.5, M.dark, cx, 0.45, cz));
+    g.add(box(0.5, 0.55, 0.07, M.dark, cx, 0.72, cz + (i < 2 ? 0.22 : -0.22)));
+  }
+  g.add(box(1.1, 0.05, 0.16, new THREE.MeshBasicMaterial({ color: 0xffe0b0 }), 0, 2.42, 0));
+
+  g.position.set(x, 0, z);
+  return g;
+}
+scene.add(buildMeetingRoom(-7.4, -6.6));
+scene.add(buildMeetingRoom(7.6, -6.4));
+
+// plants
+function plant(x, z, s = 1) {
+  const g = new THREE.Group();
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.17, 0.36, 16), M.pot);
+  pot.position.y = 0.18;
+  pot.castShadow = true;
+  g.add(pot);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.7, 8), M.leaf);
+  stem.position.y = 0.7;
+  g.add(stem);
+  for (let i = 0; i < 5; i++) {
+    const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26 - i * 0.02, 0), M.leaf);
+    leaf.position.set(Math.cos(i * 2.1) * 0.16, 0.95 + i * 0.12, Math.sin(i * 2.1) * 0.16);
+    leaf.scale.set(1, 0.7, 1);
+    leaf.castShadow = true;
+    g.add(leaf);
+  }
+  g.position.set(x, 0, z);
+  g.scale.setScalar(s);
+  return g;
+}
+scene.add(plant(-10.6, -3.2, 1.1), plant(10.7, -3.0, 1.05), plant(-9.9, 3.6, 0.95), plant(9.9, 3.9, 0.9));
+
+// dust motes
+const dustGeo = new THREE.BufferGeometry();
+const dustCount = 260;
+const dustPos = new Float32Array(dustCount * 3);
+for (let i = 0; i < dustCount; i++) {
+  dustPos[i * 3] = (Math.random() - 0.5) * 20;
+  dustPos[i * 3 + 1] = Math.random() * 3.6 + 0.2;
+  dustPos[i * 3 + 2] = (Math.random() - 0.5) * 14;
+}
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+  color: 0xffd7ae, size: 0.018, transparent: true, opacity: 0.5,
+  blending: THREE.AdditiveBlending, depthWrite: false
+}));
+// dust motes removed: an office ceiling has no stars
+void dust;
+
+// ---------------------------------------------------------------- desk + person
+const deskGeoCache = {};
+
+function screenTexture(emp) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 320;
+  const g = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData = { canvas: c, ctx: g, emp: null };
+  return tex;
+}
+
+function drawScreen(tex, emp) {
+  const { canvas: c, ctx: g } = tex.userData;
+  const w = c.width, h = c.height;
+  if (PUBLIC_MODE) {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#111722');
+    bg.addColorStop(1, '#0b0f16');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#F88603';
+    g.font = '700 78px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('PETO', w / 2, h / 2 + 6);
+    g.fillStyle = 'rgba(247,249,252,0.28)';
+    g.font = '400 22px system-ui, sans-serif';
+    g.fillText('live office', w / 2, h / 2 + 46);
+    tex.needsUpdate = true;
+    return;
+  }
+  const col = STATE_CSS[emp.state] || '#7A8494';
+  g.clearRect(0, 0, w, h);
+  // window chrome
+  const grd = g.createLinearGradient(0, 0, 0, h);
+  grd.addColorStop(0, '#111722');
+  grd.addColorStop(1, '#0b0f16');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(247,249,252,0.06)';
+  g.fillRect(0, 0, w, 34);
+  ['#F88603', '#FCC603', '#3FBF8F'].forEach((cc, i) => {
+    g.beginPath();
+    g.arc(24 + i * 18, 17, 5, 0, Math.PI * 2);
+    g.fillStyle = cc;
+    g.fill();
+  });
+  g.direction = 'rtl';
+  g.textAlign = 'right';
+  g.fillStyle = 'rgba(247,249,252,0.55)';
+  g.font = '500 18px ' + AR_FONT;
+  g.fillText(emp.role || '', w - 18, 24);
+
+  g.fillStyle = '#F7F9FC';
+  g.font = '700 30px ' + AR_FONT;
+  const task = emp.current_task || 'مفيش شغل مفتوح';
+  const words = task.split(' ');
+  let line = '', y = 78;
+  for (const word of words) {
+    const test = line ? line + ' ' + word : word;
+    if (g.measureText(test).width > w - 44) {
+      g.fillText(line, w - 22, y);
+      y += 38;
+      line = word;
+      if (y > 150) break;
+    } else line = test;
+  }
+  if (line && y <= 160) g.fillText(line, w - 22, y);
+
+  // state chip
+  g.direction = 'rtl';
+  g.textAlign = 'center';
+  const label = STATE_AR[emp.state] || emp.state;
+  g.font = '600 19px ' + AR_FONT;
+  const cw = g.measureText(label).width + 34;
+  g.fillStyle = col + '22';
+  g.beginPath();
+  g.roundRect(w - 24 - cw, 196, cw, 34, 17);
+  g.fill();
+  g.fillStyle = col;
+  g.fillText(label, w - 24 - cw / 2, 219);
+
+  // progress
+  if (typeof emp.progress === 'number') {
+    const pw = w - 48;
+    g.fillStyle = 'rgba(247,249,252,0.10)';
+    g.beginPath();
+    g.roundRect(24, 258, pw, 8, 4);
+    g.fill();
+    g.fillStyle = col;
+    g.beginPath();
+    g.roundRect(24 + pw * (1 - emp.progress), 258, pw * emp.progress, 8, 4);
+    g.fill();
+  }
+  g.direction = 'rtl';
+  g.textAlign = 'right';
+  g.fillStyle = 'rgba(247,249,252,0.45)';
+  g.font = '500 16px ' + AR_FONT;
+  g.fillText(emp.name || '', w - 24, 300);
+
+  tex.needsUpdate = true;
+}
+
+function nameplateTexture(emp) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0e0f14';
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = 'rgba(248,134,3,0.55)';
+  g.lineWidth = 4;
+  g.strokeRect(3, 3, 506, 122);
+  g.direction = 'rtl';
+  g.textAlign = 'right';
+  g.fillStyle = '#F7F9FC';
+  g.font = '700 44px ' + AR_FONT;
+  g.fillText(emp.name || '', 486, 58);
+  g.fillStyle = 'rgba(154,163,178,0.95)';
+  g.font = '500 28px ' + AR_FONT;
+  g.fillText(emp.role || '', 486, 102);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const LOOKS = [
+  // 0 — long dark hair, slim, medium
+  { hair: 'long',     beard: 'none',    glasses: 'none',  headset: false, height: 1.00, build: 0.92, sleeve: 'short', lean: 0.00, hairColor: 0x241a15 },
+  // 1 — crop + full beard + rectangular glasses, tall and broad
+  { hair: 'crop',     beard: 'full',    glasses: 'rect',  headset: false, height: 1.09, build: 1.14, sleeve: 'long',  lean: 0.05, hairColor: 0x1b1512 },
+  // 2 — single bun + headset, small frame
+  { hair: 'bun',      beard: 'none',    glasses: 'none',  headset: true,  height: 0.92, build: 0.87, sleeve: 'short', lean: -0.03, hairColor: 0x3a2a1e },
+  // 3 — afro + stubble, medium build
+  { hair: 'afro',     beard: 'stubble', glasses: 'none',  headset: false, height: 1.03, build: 1.06, sleeve: 'long',  lean: 0.02, hairColor: 0x14100e },
+  // 4 — ponytail + round glasses, slim
+  { hair: 'ponytail', beard: 'none',    glasses: 'round', headset: false, height: 0.96, build: 0.90, sleeve: 'short', lean: 0.00, hairColor: 0x4a3222 },
+  // 5 — cap + goatee, stocky
+  { hair: 'cap',      beard: 'goatee',  glasses: 'none',  headset: true,  height: 0.95, build: 1.20, sleeve: 'long',  lean: -0.05, hairColor: 0x6b6560 }
+];
+
+const SKIN_TONES = [0xd39c72, 0xc98b63, 0xdcaa84, 0xbe8055, 0xd6a17b, 0xcc9770];
+const HAIR_COLORS = [0x1b1512, 0x241a15, 0x120f0e, 0x2a1f18, 0x1d1613, 0x161210];
+
+function makePerson(emp, index) {
+  const group = new THREE.Group();
+  const look = LOOKS[index % LOOKS.length];
+  const skinColor = SKIN_TONES[index % SKIN_TONES.length];
+  const skin = new THREE.MeshPhysicalMaterial({
+    color: skinColor, roughness: 0.58, metalness: 0,
+    clearcoat: 0.08, clearcoatRoughness: 0.7, sheen: 0.25, sheenRoughness: 0.8, sheenColor: new THREE.Color(0xffd2b0)
+  });
+  const hair = new THREE.MeshStandardMaterial({ color: look.hairColor || HAIR_COLORS[index % HAIR_COLORS.length], roughness: 0.88, metalness: 0.02 });
+  const accent = new THREE.Color(emp.accent || '#4a5160');
+  const shirtColor = accent.clone().lerp(new THREE.Color(0x2a2d36), 0.55);
+  const shirt = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.78, metalness: 0.02 });
+  const pants = new THREE.MeshStandardMaterial({ color: 0x22242c, roughness: 0.8 });
+
+  const v = {
+    height: look.height,
+    build: look.build,
+    longSleeve: look.sleeve === 'long'
+  };
+
+  const hips = box(0.39, 0.17, 0.29, pants, 0, 0.47, 0);
+  group.add(hips);
+
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.set(0, 0.5, 0);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.186, 0.22, 6, 16), shirt);
+  torso.scale.set(1.02 * v.build, 1, 0.72 + (v.build - 1) * 0.4);
+  torso.position.y = 0.29;
+  torso.castShadow = true;
+  torsoPivot.add(torso);
+  // shoulders
+  const shL = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 12), shirt);
+  shL.position.set(-0.185, 0.4, 0);
+  shL.scale.set(1, 0.9, 0.9);
+  const shR = shL.clone();
+  shR.position.x = 0.19;
+  torsoPivot.add(shL, shR);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.014, 8, 18), shirt);
+  collar.position.set(0, 0.44, 0.005);
+  collar.rotation.x = Math.PI / 2;
+  torsoPivot.add(collar);
+  group.add(torsoPivot);
+
+  // neck
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.058, 0.16, 14), skin);
+  neck.position.set(0, 1.01, 0.008);
+  group.add(neck);
+
+  // head
+  const head = new THREE.Group();
+  head.position.set(0, 1.135, 0.014);
+  head.scale.setScalar(0.88);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.112, 32, 24), skin);
+  skull.scale.set(1, 1.14, 1.02);
+  skull.castShadow = true;
+  head.add(skull);
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.078, 24, 18), skin);
+  jaw.position.set(0, -0.062, 0.03);
+  jaw.scale.set(1.05, 0.9, 0.95);
+  head.add(jaw);
+
+  // hair: the silhouette is what carries at phone size, so each look gets its own shape
+  const hairY = 0.018;
+  if (look.hair === 'crop') {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.113, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.42), hair);
+    cap.position.set(0, 0.02, -0.004);
+    cap.scale.set(1.02, 1.08, 1.03);
+    head.add(cap);
+  } else if (look.hair === 'cap') {
+    // a cap is the loudest silhouette at phone size
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.75 });
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.118, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.5), capMat);
+    crown.position.set(0, 0.022, -0.006);
+    crown.scale.set(1.04, 1.0, 1.06);
+    head.add(crown);
+    const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.115, 0.016, 22, 1, false, -Math.PI * 0.42, Math.PI * 0.84), capMat);
+    visor.position.set(0, 0.028, 0.062);
+    visor.scale.set(1, 1, 1.18);
+    head.add(visor);
+  } else if (look.hair === 'bun') {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.113, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.46), hair);
+    cap.position.set(0, 0.018, -0.006);
+    cap.scale.set(1.03, 1.12, 1.04);
+    head.add(cap);
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.068, 18, 14), hair);
+    bun.position.set(0, 0.128, -0.066);
+    bun.scale.set(1, 0.9, 1);
+    head.add(bun);
+  } else if (look.hair === 'afro') {
+    // big round silhouette, but pushed back so the face stays open
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.152, 26, 18, 0, Math.PI * 2, 0, Math.PI * 0.46), hair);
+    cap.position.set(0, 0.05, -0.03);
+    cap.scale.set(1.05, 1.0, 1.0);
+    head.add(cap);
+    for (let i = 0; i < 9; i += 1) {
+      const a2 = (i / 9) * Math.PI * 2;
+      const pz = -0.03 + Math.sin(a2) * 0.1;
+      if (pz > 0.05) continue;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 10), hair);
+      puff.position.set(Math.cos(a2) * 0.128, 0.082 + Math.sin(a2 * 2) * 0.012, pz);
+      head.add(puff);
+    }
+  } else if (look.hair === 'long') {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.114, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.48), hair);
+    cap.position.set(0, hairY, -0.006);
+    cap.scale.set(1.04, 1.14, 1.05);
+    head.add(cap);
+    for (const sx of [-1, 1]) {
+      const side = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.24, 6, 12), hair);
+      side.position.set(sx * 0.093, -0.095, -0.03);
+      side.rotation.z = sx * 0.08;
+      head.add(side);
+    }
+    const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.1, 8, 14), hair);
+    back.position.set(0, -0.07, -0.055);
+    back.scale.set(1.0, 1, 0.7);
+    head.add(back);
+  } else {
+    // ponytail: slicked back with the tail hanging behind the shoulder
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.112, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.44), hair);
+    cap.position.set(0, 0.02, -0.008);
+    cap.scale.set(1.01, 1.1, 1.04);
+    head.add(cap);
+    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.2, 6, 12), hair);
+    tail.position.set(0, -0.075, -0.098);
+    tail.rotation.x = 0.28;
+    head.add(tail);
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 12), hair);
+    knot.position.set(0, 0.035, -0.1);
+    head.add(knot);
+  }
+
+  // ears
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.021, 12, 10), skin);
+    ear.position.set(sx * 0.104, -0.012, 0.004);
+    ear.scale.set(0.6, 1, 0.8);
+    head.add(ear);
+  }
+
+  // eyes (sit proud of the skull so the face reads at phone size)
+  const socketMat = new THREE.MeshStandardMaterial({ color: 0x9d6f52, roughness: 0.62 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0xe4ded2, roughness: 0.3 });
+  const irisMat = new THREE.MeshStandardMaterial({ color: 0x140f0b, roughness: 0.2 });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  for (const sx of [-1, 1]) {
+    const socket = new THREE.Mesh(new THREE.SphereGeometry(0.0235, 16, 12), socketMat);
+    socket.position.set(sx * 0.037, 0.014, 0.088);
+    socket.scale.set(1.15, 0.92, 0.72);
+    head.add(socket);
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.0205, 18, 14), eyeMat);
+    sclera.position.set(sx * 0.038, 0.013, 0.0975);
+    sclera.scale.set(1, 0.92, 0.62);
+    head.add(sclera);
+    const iris = new THREE.Mesh(new THREE.CircleGeometry(0.0128, 20), irisMat);
+    iris.position.set(sx * 0.038, 0.0125, 0.1092);
+    head.add(iris);
+    const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.0062, 16), new THREE.MeshBasicMaterial({ color: 0x080605 }));
+    pupil.position.set(sx * 0.038, 0.0125, 0.1098);
+    head.add(pupil);
+    const glint = new THREE.Mesh(new THREE.CircleGeometry(0.0026, 10), glintMat);
+    glint.position.set(sx * 0.034, 0.0175, 0.1104);
+    head.add(glint);
+    // upper lash line so the eye reads even at small size
+    const lash = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.006, 0.008), new THREE.MeshBasicMaterial({ color: 0x241a16 }));
+    lash.position.set(sx * 0.038, 0.0285, 0.1035);
+    lash.rotation.z = sx * 0.0;
+    head.add(lash);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.012, 0.014), hair);
+    brow.position.set(sx * 0.039, 0.0465, 0.0995);
+    brow.rotation.z = sx * 0.02;
+    head.add(brow);
+  }
+
+  // nose + mouth
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.0145, 0.042, 12), skin);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, -0.006, 0.105);
+  head.add(nose);
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0x7d4335, roughness: 0.5 });
+  const lips = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.011, 0.014), lipMat);
+  lips.position.set(0, -0.046, 0.1005);
+  head.add(lips);
+  const mouthLine = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.003, 0.006), new THREE.MeshBasicMaterial({ color: 0x5c2f26 }));
+  mouthLine.position.set(0, -0.046, 0.1072);
+  head.add(mouthLine);
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 14), skin);
+  chin.position.set(0, -0.072, 0.045);
+  chin.scale.set(1.0, 0.72, 0.9);
+  head.add(chin);
+
+  if (look.glasses === 'round' || look.glasses === 'rect') {
+    const frameMat = new THREE.MeshStandardMaterial({ color: look.glasses === 'rect' ? 0x14161a : 0x8a6a3a, roughness: 0.4, metalness: 0.55 });
+    for (const sx of [-1, 1]) {
+      const lens = look.glasses === 'round'
+        ? new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0042, 8, 20), frameMat)
+        : new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0042, 8, 4), frameMat);
+      lens.position.set(sx * 0.038, 0.014, 0.106);
+      if (look.glasses === 'rect') lens.rotation.z = Math.PI / 4;
+      lens.scale.set(1, look.glasses === 'rect' ? 0.8 : 1, 1);
+      head.add(lens);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.004, 0.004), frameMat);
+      bridge.position.set(sx * 0.019, 0.016, 0.107);
+      head.add(bridge);
+    }
+  }
+  if (look.beard !== 'none') {
+    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.09, 20, 14, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * (look.beard === 'stubble' ? 0.16 : 0.3)), hair);
+    beard.position.set(0, -0.05, 0.018);
+    beard.scale.set(1, look.beard === 'goatee' ? 0.7 : 1.05, look.beard === 'goatee' ? 0.62 : 1);
+    head.add(beard);
+    if (look.beard === 'full') {
+      const mous = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.012, 0.012), hair);
+      mous.position.set(0, -0.033, 0.104);
+      head.add(mous);
+    }
+  }
+  if (look.headset) {
+    const cupMat = new THREE.MeshStandardMaterial({ color: 0x1d1f25, roughness: 0.5, metalness: 0.2 });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.011, 8, 20, Math.PI), cupMat);
+    band.position.set(0, 0.05, -0.012);
+    band.rotation.z = 0;
+    head.add(band);
+    for (const sx of [-1, 1]) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.026, 14), cupMat);
+      cup.position.set(sx * 0.104, 0.005, 0.004);
+      cup.rotation.z = Math.PI / 2;
+      head.add(cup);
+      const led = new THREE.Mesh(new THREE.CircleGeometry(0.008, 12), new THREE.MeshBasicMaterial({ color: 0xf88603 }));
+      led.position.set(sx * 0.118, 0.005, 0.004);
+      led.rotation.y = sx * Math.PI / 2;
+      head.add(led);
+    }
+  }
+  group.add(head);
+
+  // arms: shoulder -> elbow -> hand
+  function arm(side) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.215 * v.build, 1.0, 0.01);
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.22, 6, 12), shirt);
+    if (v.longSleeve) upper.material = shirt;
+    upper.position.y = -0.13;
+    upper.castShadow = true;
+    shoulder.add(upper);
+    const elbow = new THREE.Group();
+    elbow.position.y = -0.26;
+    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.19, 6, 12), skin);
+    fore.position.y = -0.11;
+    fore.castShadow = true;
+    elbow.add(fore);
+    const hand = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.055, 6, 12), skin);
+    hand.rotation.z = Math.PI / 2;
+    hand.scale.set(1, 1, 0.72);
+    hand.position.set(0, -0.235, 0.01);
+    elbow.add(hand);
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.026, 4, 8), skin);
+    thumb.position.set(side * 0.02, -0.225, 0.038);
+    thumb.rotation.set(0.5, 0, side * 0.4);
+    elbow.add(thumb);
+    shoulder.add(elbow);
+    group.add(shoulder);
+    return { shoulder, elbow, hand };
+  }
+  const armL = arm(-1);
+  const armR = arm(1);
+
+  // legs (seated)
+  for (const sx of [-1, 1]) {
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.24, 6, 12), pants);
+    thigh.rotation.x = Math.PI / 2;
+    thigh.position.set(sx * 0.095, 0.47, 0.14);
+    group.add(thigh);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.3, 6, 12), pants);
+    shin.position.set(sx * 0.095, 0.3, 0.29);
+    group.add(shin);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.22), M.dark);
+    foot.position.set(sx * 0.095, 0.04, 0.34);
+    group.add(foot);
+  }
+
+  // seated pose, with a per-look lean so they are not one repeated posture
+  armL.shoulder.rotation.set(-0.34 + look.lean, 0, -0.12);
+  armL.elbow.rotation.set(-1.5 + look.lean * 0.6, 0, 0);
+  armR.shoulder.rotation.set(-0.34 + look.lean, 0, 0.12);
+  armR.elbow.rotation.set(-1.5 + look.lean * 0.6, 0, 0);
+  torsoPivot.rotation.x = look.lean * 1.4;
+  group.scale.setScalar(v.height);
+  return { group, head, torsoPivot, armL, armR, v, mats: { skin, shirt, hair, accent } };
+}
+
+// One desk used to be twenty meshes. Merging by material turns it into a handful of draw calls
+// without changing a single vertex position, which is the only way a room of desks fits a phone.
+function mergeDeskMeshes(container) {
+  // merge only the direct mesh children of one container: groups the scene moves at runtime
+  // (the desk top, the monitor arm) keep their own transform, so their children merge inside them.
+  const byMat = new Map();
+  const drop = [];
+  for (const o of container.children) {
+    if (!o.isMesh || o.userData.keep) continue;
+    o.updateMatrix();                     // position/rotation are set on the mesh, the matrix is stale
+    const geo = o.geometry.clone();
+    geo.applyMatrix4(o.matrix);
+    const key = o.material.uuid;
+    if (!byMat.has(key)) byMat.set(key, { mat: o.material, geos: [] });
+    byMat.get(key).geos.push(geo);
+    drop.push(o);
+  }
+  for (const o of drop) container.remove(o);
+  for (const { mat, geos } of byMat.values()) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    container.add(mesh);
+  }
+}
+
+function makeDesk(emp, index, pos, rotY) {
+  const g = new THREE.Group();
+  // everything above the frame lives in topG so the desk can be raised to the
+  // seated figure's elbow height without rebuilding the scene
+  const topG = new THREE.Group();
+  g.add(topG);
+  const DH = 0.77;                       // default desk surface
+  topG.add(box(1.62, 0.06, 0.85, M.deskTop, 0, 0.74, 0));
+  // four legs + apron so the desk reads as furniture, not a floating slab
+  for (const sx of [-0.72, 0.72]) for (const sz of [-0.32, 0.32]) {
+    const leg = box(0.075, 0.72, 0.075, M.metal, sx, 0.36, sz);
+    leg.userData.keep = true;             // raiseDesk stretches the legs, so they stay separate
+    g.add(leg);
+  }
+  const shadowTex = (() => {
+    if (!makeDesk._shadow) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const ctx = c.getContext('2d');
+      const rad = ctx.createRadialGradient(128, 128, 10, 128, 128, 124);
+      rad.addColorStop(0, 'rgba(0,0,0,0.55)');
+      rad.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+      rad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rad;
+      ctx.fillRect(0, 0, 256, 256);
+      makeDesk._shadow = new THREE.CanvasTexture(c);
+    }
+    return makeDesk._shadow;
+  })();
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.7, 2.0),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 1.9 })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.set(0, 0.014, -0.1);
+  shadow.userData.keep = true;
+  g.add(shadow);
+
+  // a tighter, darker pool right under the chair so nothing looks glued to the floor
+  const contactTex = (() => {
+    if (makeDesk._contact) return makeDesk._contact;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    const grd = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grd.addColorStop(0, 'rgba(0,0,0,0.85)');
+    grd.addColorStop(0.45, 'rgba(0,0,0,0.42)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, 128, 128);
+    makeDesk._contact = new THREE.CanvasTexture(c);
+    return makeDesk._contact;
+  })();
+  const contact = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 1.5),
+    new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false, opacity: 1.15 })
+  );
+  contact.rotation.x = -Math.PI / 2;
+  contact.position.set(0, 0.02, 0.05);
+  contact.userData.keep = true;
+  g.add(contact);
+
+  const mon = new THREE.Group();
+  mon.position.set(-0.54, 0, -0.02);
+  mon.rotation.y = -0.9;
+  const standBase = box(0.26, 0.02, 0.18, M.metal, 0, 0.77, 0);
+  const stand = box(0.05, 0.2, 0.05, M.metal, 0, 0.87, 0);
+  const frame = box(0.88, 0.52, 0.03, M.dark, 0, 1.13, 0);
+  mon.add(standBase, stand, frame);
+
+  const tex = screenTexture(emp);
+  drawScreen(tex, emp);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.48), new THREE.MeshBasicMaterial({ map: tex }));
+  screen.position.set(0, 1.13, 0.018);
+  screen.userData.keep = true;
+  mon.add(screen);
+
+  // a light per desk was the most expensive thing in the scene; the screen already glows through
+  // its own material, so this is a plain marker the frame loop can still fade.
+  const glow = { intensity: 1.5, position: new THREE.Vector3(0, 1.0, 0.35), isObject3D: false };
+  topG.add(mon);
+
+  topG.add(box(0.42, 0.02, 0.15, M.dark, 0.02, 0.78, 0.3));
+  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.1, 14), new THREE.MeshStandardMaterial({ color: 0xd9d4c8, roughness: 0.5 }));
+  mug.position.set(-0.68, 0.82, 0.24);
+  mug.castShadow = true;
+  topG.add(mug);
+  topG.add(box(0.3, 0.015, 0.22, new THREE.MeshStandardMaterial({ color: 0xd7cfbf, roughness: 0.85 }), 0.62, 0.77, 0.2));
+
+  if (index === 3) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.012, 8, 20, Math.PI), M.dark);
+    band.position.set(-0.68, 0.83, 0.02);
+    band.rotation.x = Math.PI / 2;
+    topG.add(band);
+  } else if (index === 4) {
+    topG.add(box(0.22, 0.012, 0.3, new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.3, metalness: 0.4 }), 0.64, 0.78, 0.16));
+  } else if (index === 2) {
+    for (let i = 0; i < 4; i++) {
+      topG.add(box(0.09, 0.006, 0.09, new THREE.MeshStandardMaterial({ color: [0xf88603, 0xfcc603, 0x3fbf8f, 0x5aa9e6][i], roughness: 0.6 }), 0.5 + i * 0.1, 0.775, 0.24));
+    }
+  }
+
+  // no nameplate on the wide view: name + state live in the hover chip and the panel
+
+  // state reads from the desk's own light: a thin glow strip under the front edge
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: STATE_COLOR[emp.state] || 0x7a8494, transparent: true, opacity: 0.85
+  });
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(1.40, 0.022), ringMat);
+  ring.position.set(0, 0.706, 0.424);
+  ring.userData.keep = true;
+  topG.add(ring);
+
+  const chair = new THREE.Group();
+  chair.add(box(0.46, 0.07, 0.44, M.dark, 0, 0.45, -0.34));
+  chair.add(box(0.44, 0.46, 0.06, M.dark, 0, 0.70, -0.56));
+  chair.add(box(0.08, 0.45, 0.08, M.metal, 0, 0.22, -0.34));
+  chair.add(box(0.5, 0.03, 0.4, M.metal, 0, 0.02, -0.34));
+  g.add(chair);
+
+  const person = makePerson(emp, index);
+  person.group.position.set(0.05, 0, -0.22);
+  g.add(person.group);
+
+  g.position.copy(pos);
+  g.rotation.y = rotY;
+  g.userData.employeeId = emp.employee_id;
+
+  mergeDeskMeshes(g);
+  mergeDeskMeshes(topG);
+  mergeDeskMeshes(mon);
+  return { group: g, person, chair, topG, legs: g.children.filter((o) => o.geometry && o.geometry.parameters && Math.abs(o.geometry.parameters.height - 0.72) < 1e-6), deskH: DH, screenTex: tex, ring, ringMat, glow, emp, index };
+}
+
+
+// ---------------------------------------------------------------- optional GLB models
+// Models are data, not code: drop a .glb in public/models/ and add a row to
+// public/models/manifest.json (or set `model` on the employee record). Nothing in this
+// file has to change for a new rig, clip set or file name.
+const gltfLoader = new GLTFLoader();
+const mixers = [];
+const MANIFEST = { models: {} };
+let manifestReady = false;
+
+function loadManifest() {
+  return fetch('./models/manifest.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j && j.models) Object.assign(MANIFEST.models, j.models); manifestReady = true; })
+    .catch(() => { manifestReady = true; });
+}
+
+// seated clips ship as their own glb files (same rig, animation only). They are
+// loaded once up front so attachModel can stay synchronous.
+const SEAT_CLIPS = {};
+function preloadSeats() {
+  const files = [...new Set(Object.values(MANIFEST.models).map((m) => m && m.seat).filter(Boolean))];
+  return Promise.all(files.map((f) => new Promise((res) => {
+    const url = f.startsWith('/') ? f : './models/' + f;
+    gltfLoader.load(url, (g) => {
+      if (g.animations && g.animations.length) SEAT_CLIPS[f] = g.animations[0];
+      res();
+    }, undefined, () => { console.warn('seat clip failed to load:', url); res(); });
+  })));
+}
+
+// --- one employee walking the back corridor: the authored walk clip is in-place, so the
+// model is carried along its own path and the clip only turns the legs.
+const WALKER = { group: null, mixer: null, dir: 1, from: -3.1, to: 4.5, z: -3.9, speed: 1.05 };
+function addWalker() {
+  const spec = MANIFEST.models.__walker;
+  if (!spec || !spec.file || !spec.clip) return;
+  // off by default: from the approved camera the desk row blocks every far-corridor
+  // sightline, so the walker only reads as a head over a monitor. ?walker=1 turns it on.
+  if (new URLSearchParams(location.search).get('walker') !== '1') return;
+  const url = (f) => (f.startsWith('/') ? f : './models/' + f);
+  gltfLoader.load(url(spec.clip), (cg) => {
+    const clip = (cg.animations || [])[0];
+    if (!clip) { console.warn('walker: clip file has no animation'); return; }
+    gltfLoader.load(url(spec.file), (gltf) => {
+      const root = gltf.scene;
+      const bbox = new THREE.Box3().setFromObject(root);
+      root.position.y -= bbox.min.y;
+      if (spec.tint) {
+        const tint = new THREE.Color(spec.tint);
+        root.traverse((o) => {
+          if (o.isMesh && o.material && /body/i.test(o.material.name || '')) {
+            o.material = o.material.clone();
+            o.material.color.copy(tint);
+          }
+        });
+      }
+      root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      const g = new THREE.Group();
+      g.add(root);
+      if (typeof spec.from === 'number') WALKER.from = spec.from;
+      if (typeof spec.to === 'number') WALKER.to = spec.to;
+      if (typeof spec.z === 'number') WALKER.z = spec.z;
+      if (typeof spec.speed === 'number') WALKER.speed = spec.speed;
+      g.position.set(WALKER.from, 0, WALKER.z);
+      g.rotation.y = Math.PI / 2;
+      scene.add(g);
+      const mixer = new THREE.AnimationMixer(root);
+      const action = mixer.clipAction(clip.clone());
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.play();
+      mixers.push(mixer);
+      WALKER.group = g;
+      WALKER.mixer = mixer;
+    }, undefined, (e) => console.warn('walker: character failed', e));
+  }, undefined, (e) => console.warn('walker: clip failed', e));
+}
+function updateWalker(dt) {
+  const g = WALKER.group;
+  if (!g) return;
+  g.position.x += WALKER.dir * WALKER.speed * dt;
+  if (g.position.x >= WALKER.to) { g.position.x = WALKER.to; WALKER.dir = -1; g.rotation.y = -Math.PI / 2; }
+  if (g.position.x <= WALKER.from) { g.position.x = WALKER.from; WALKER.dir = 1; g.rotation.y = Math.PI / 2; }
+}
+
+// employee record wins over the manifest row, so one-off tweaks stay local
+// The manifest is keyed by the six seat ids it was authored for. The live view carries the real
+// employee ids, so a seat with no row of its own takes the model of the seat it stands in - same
+// six models, in the same order, never a stand-in in front of a customer.
+const MODEL_SEATS = ['aya', 'karim', 'nour', 'omar', 'salma', 'ziad'];
+function modelSpec(emp, index = 0) {
+  const m = MANIFEST.models[emp.employee_id] || MANIFEST.models[emp.id] || MANIFEST.models[emp.name]
+    || MANIFEST.models[MODEL_SEATS[index % MODEL_SEATS.length]] || {};
+  let file = m.file || emp.model || null;
+  if (!file) return null;
+  if (!file.startsWith('/')) file = './models/' + file;
+  const spec = Object.assign({}, m, { file });
+  // public seats carry their pose/clip explicitly, because their id is anonymous
+  if (emp.seat && !spec.seat) spec.seat = emp.seat;
+  if (emp.pose && !spec.pose) spec.pose = emp.pose;
+  if (emp.clip && !spec.clip) spec.clip = emp.clip;
+  if (typeof emp.yaw === 'number' && spec.yaw === undefined) spec.yaw = emp.yaw;
+  for (const k of ['scale', 'y', 'z', 'yaw', 'pose', 'clip', 'chair']) {
+    const ek = 'model_' + k;
+    if (emp[ek] !== undefined) spec[k] = emp[ek];
+  }
+  return spec;
+}
+
+// --- rig helpers: any humanoid, whatever the bone names are
+function bones(root, re) {
+  const out = [];
+  root.traverse((o) => { if (o.isBone && re.test(o.name)) out.push(o); });
+  return out;
+}
+function firstBone(root, re) { return bones(root, re)[0] || null; }
+function worldY(o) { o.updateWorldMatrix(true, false); const v = new THREE.Vector3(); o.getWorldPosition(v); return v.y; }
+function lowestY(list) { let m = Infinity; for (const b of list) m = Math.min(m, worldY(b)); return m; }
+
+// a standing figure leaning over a desk: the spine bends forward, the hands go to the surface
+function leanTorso(root, amount = 0.17) {
+  // the spine bones on this rig twist rather than bend, so the lean comes from the whole body
+  // tipping forward from the feet; the arm search then puts the hands on the desk
+  root.rotation.x += amount;
+  const neck = firstBone(root, /neck/i);
+  if (neck) neck.rotation.x -= amount * 0.8;    // head stays up, looking at the screen
+  return true;
+}
+
+// hands: the desk comes to the hands, so any rig can sit at any desk
+function handBones(root) {
+  const h = bones(root, /hand|wrist/i);
+  if (h.length) return h;
+  return [];
+}
+
+// clips live inside the glb: prefer an idle-ish clip by name, else the longest one
+function pickClip(clips, want) {
+  if (!clips || !clips.length) return null;
+  const low = (c) => (c.name || '').toLowerCase();
+  if (want && want !== 'auto') {
+    const w = want.toLowerCase();
+    const hit = clips.find((c) => low(c) === w) || clips.find((c) => low(c).includes(w));
+    if (hit) return hit;
+  }
+  for (const re of [/idle/, /rest/, /breath/, /sit/, /loop/, /calm/]) {
+    const hit = clips.find((c) => re.test(low(c)));
+    if (hit) return hit;
+  }
+  return clips.slice().sort((a, b) => b.duration - a.duration)[0];
+}
+
+// seated vs standing, read off the rig: knees near hip height means the rig is seated
+function detectPose(root) {
+  const hips = firstBone(root, /hips|pelvis|hip$/i);
+  if (!hips) return 'seated';
+  const hipY = worldY(hips);
+  if (hipY <= 0.02) return 'seated';
+  const knees = bones(root, /leg|calf|shin|knee/i).filter((b) => !/upleg|upper|thigh/i.test(b.name));
+  if (!knees.length) return 'seated';
+  const kneeY = lowestY(knees);
+  return kneeY / hipY > 0.75 ? 'seated' : 'standing';
+}
+
+function liftArmsToDesk(root, deskTop, handList) {
+  if (!handList.length) return;
+  const shoulders = bones(root, /shoulder|clavicle/i);
+  if (!shoulders.length) return;
+  const axis = new THREE.Vector3(1, 0, 0);
+  for (let i = 0; i < 20 && lowestY(handList) < deskTop + 0.012; i += 1) {
+    for (const b of shoulders) b.rotateOnAxis(axis, -0.04);
+  }
+}
+
+function raiseDesk(desk, delta) {
+  if (!desk.topG || Math.abs(delta) < 0.005) return;
+  desk.topG.position.y = delta;
+  const h = 0.74 + delta;
+  for (const leg of desk.legs) {
+    leg.scale.y = h / 0.74;
+    leg.position.y = h / 2;
+  }
+  desk.deskH += delta;
+}
+
+// A standing rig (Rocketbox and friends) is turned into a seated one by bending the
+// thighs to the seat and letting the shins hang. The leg tracks are dropped from the clip
+// so the pose holds while the upper body keeps animating.
+function seatStandingRig(root) {
+  const thigh = bones(root, /thigh|upleg|upperleg/i);
+  const calf = bones(root, /calf|shin|lowerleg/i);
+  const foot = bones(root, /foot|ankle/i);
+  if (!thigh.length || !calf.length) return false;
+  for (const b of thigh) b.rotation.z += 1.21;
+  for (const b of calf) b.rotation.z -= 1.21;
+  // the bind pose is a standing stance: bring the knees back under the body
+  for (const b of thigh) {
+    const side = /(^|[^a-z])R[_ ]|_R_/i.test(b.name) ? -1 : 1;
+    b.rotation.y += 0.26 * side;
+  }
+  root.updateWorldMatrix(true, true);
+  if (foot.length) {
+    const v = new THREE.Vector3();
+    let lowest = Infinity;
+    for (const f of foot) { f.updateWorldMatrix(true, false); f.getWorldPosition(v); lowest = Math.min(lowest, v.y); }
+    if (isFinite(lowest)) root.position.y -= lowest;
+  }
+  root.updateWorldMatrix(true, true);
+  return true;
+}
+
+// Bring both hands onto the desk surface by searching shoulder/elbow angles.
+// A search beats fixed numbers because every rig binds its arms differently.
+function reachHandsToDesk(root, deskTop, deskGroup) {
+  const ua = bones(root, /upperarm|shoulder(?!.*clav)/i);
+  const fa = bones(root, /forearm|lowerarm/i);
+  const hands = bones(root, /hand|wrist/i);
+  if (!ua.length || !hands.length) return false;
+  const isR = (b) => /(^|[_\s])R[_ ]|_R_|right/i.test(b.name);
+  const pick = (list, right) => list.find((b) => isR(b) === right);
+  const v = new THREE.Vector3();
+  for (const right of [false, true]) {
+    const u = pick(ua, right);
+    const f = pick(fa, right);
+    const h = pick(hands, right);
+    if (!u || !h) continue;
+    const u0 = u.rotation.z;
+    const f0 = f ? f.rotation.z : 0;
+    let best = Infinity, bu = 0, bf = 0;
+    for (let i = -4; i <= 4; i += 1) {
+      const du = 0.3 * i;
+      for (let j = -4; j <= 4; j += 1) {
+        const df = f ? 0.3 * j : 0;
+        u.rotation.z = u0 + du;
+        if (f) f.rotation.z = f0 + df;
+        root.updateWorldMatrix(true, true);
+        h.getWorldPosition(v);
+        if (deskGroup) deskGroup.worldToLocal(v);
+        const err = (Math.abs(v.x) - 0.22) ** 2 * 2 + (v.y - (deskTop + 0.03)) ** 2 + (v.z - 0.3) ** 2;
+        const score = err + 0.03 * (du * du + df * df);
+        if (score < best) { best = score; bu = du; bf = df; }
+      }
+    }
+    u.rotation.z = u0 + bu;
+    if (f) f.rotation.z = f0 + bf;
+  }
+  root.updateWorldMatrix(true, true);
+  return true;
+}
+
+function handSpanReport(root, deskGroup) {
+  const hands = bones(root, /hand|wrist/i);
+  const v = new THREE.Vector3();
+  return hands.map((h) => { h.getWorldPosition(v); if (deskGroup) deskGroup.worldToLocal(v); return 'y' + v.y.toFixed(2) + '/z' + v.z.toFixed(2); }).join(',');
+}
+
+function attachModel(desk) {
+  const spec = modelSpec(desk.emp, desk.index);
+  if (!spec) return;
+  const url = spec.file;
+  gltfLoader.load(url, (gltf) => {
+    const root = gltf.scene;
+    const reported = [];
+    root.scale.setScalar(typeof spec.scale === 'number' ? spec.scale : 1);
+    const bbox = new THREE.Box3().setFromObject(root);
+    const height = bbox.max.y - bbox.min.y;
+    // a file that loads but carries nothing keeps the procedural stand-in: never an empty desk
+    if (!root.children.length || !isFinite(height) || height < 0.05) {
+      console.warn('model empty, keeping stand-in:', url, 'height', height);
+      return;
+    }
+    // guard rail: a rig exported in centimetres (or a stray 0.01 scale) gets normalised
+    if (height > 3.2 || (height > 0 && height < 0.6)) {
+      const k = 1.72 / height;
+      root.scale.multiplyScalar(k);
+      reported.push('auto-scale x' + k.toFixed(2));
+      bbox.setFromObject(root);
+    }
+    root.position.y -= bbox.min.y;
+    root.position.x += 0.05;
+    root.position.z += 0.02;
+    if (typeof spec.y === 'number') root.position.y += spec.y;
+    if (typeof spec.z === 'number') root.position.z += spec.z;
+    if (typeof spec.yaw === 'number') root.rotation.y += spec.yaw;
+    root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    desk.person.group.visible = false;
+    desk.group.add(root);
+    root.updateWorldMatrix(true, true);
+
+    // pose: manifest wins, otherwise read it off the rig
+    let pose = spec.pose && spec.pose !== 'auto' ? spec.pose : detectPose(root);
+    // a real seated clip from the rig's own library wins over any hand-built pose
+    const seatClip = spec.seat ? SEAT_CLIPS[spec.seat] || null : null;
+    if (spec.seat && !seatClip) reported.push('seat clip missing: ' + spec.seat);
+    if (seatClip) pose = 'seated';
+    // a standing rig is seated on the chair instead of left upright at the desk
+    const seatedByUs = !seatClip && pose === 'standing' && seatStandingRig(root);
+    if (seatedByUs) reported.push('seated from standing rig');
+    const standPose = spec.pose === 'stand' || spec.pose === 'lean';
+    const hideChair = spec.chair === false || standPose || (pose === 'standing' && !seatedByUs);
+    if (hideChair && desk.chair) desk.chair.visible = false;
+
+    // animation: clips come from inside the glb, never from a hardcoded bone list.
+    // The bones we posed by hand lose their tracks so the pose survives the mixer.
+    const clipSource = seatClip ? [seatClip] : gltf.animations;
+    if (clipSource && clipSource.length) {
+      const clip = pickClip(clipSource, seatClip ? seatClip.name : spec.clip).clone();
+      // with a real seated clip the legs and torso are authored: only the arms are
+      // re-posed, so the hands can reach the desk the scene gives them
+      // the seat clip is authored: keep every track it has (arms rest on the lap/desk)
+      const posed = seatClip ? /(?!)/ : seatedByUs ? /Thigh|Calf|Foot|Toe|Clavicle|UpperArm|Forearm|Hand/i : /Clavicle/i;
+      const kept = clip.tracks.filter((t) => !posed.test(t.name));
+      reported.push('tracks ' + kept.length + '/' + clip.tracks.length);
+      clip.tracks = kept;
+      const mixer = new THREE.AnimationMixer(root);
+      const action = mixer.clipAction(clip);
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.play();
+      mixers.push(mixer);
+      reported.push('clip "' + clip.name + '" ' + clip.duration.toFixed(1) + 's of ' + clipSource.length + (seatClip ? ' (seat)' : ''));
+    } else {
+      reported.push('no clips');
+    }
+
+    const hands = handBones(root);
+    if (pose === 'seated' || seatedByUs) {
+      // desk surface goes to the hands; chair follows the rig's own seated height
+      let deskTop = desk.deskH;
+      if (seatedByUs) {
+        // the desk is the fixed thing; the arms come to it
+        reachHandsToDesk(root, deskTop, desk.group);
+        // then the desk comes up to the hands, so they rest on it instead of hovering
+        if (hands.length) {
+          raiseDesk(desk, (lowestY(hands) + 0.01) - desk.deskH);
+          deskTop = desk.deskH;
+        }
+        reported.push('hands ' + handSpanReport(root, desk.group) + ' desk ' + desk.deskH.toFixed(2));
+      } else if (hands.length) {
+        raiseDesk(desk, (lowestY(hands) + 0.008) - desk.deskH);
+        deskTop = desk.deskH;
+        liftArmsToDesk(root, deskTop, hands);
+      }
+      const hips = firstBone(root, /hips|pelvis|hip$/i);
+      if (hips && desk.chair && (!hideChair || seatedByUs || seatClip)) {
+        const seatY = worldY(hips) - 0.105;
+        const delta = seatY - 0.485;
+        if (Math.abs(delta) > 0.02) desk.chair.position.y += delta;
+      }
+    } else if (standPose) {
+      // an upright figure: beside the desk when talking, over it when leaning on it
+      if (spec.pose === 'lean') {
+        root.position.z -= 0.34;
+        root.updateWorldMatrix(true, true);
+        leanTorso(root);
+        root.updateWorldMatrix(true, true);
+        reachHandsToDesk(root, desk.deskH, desk.group);
+        reported.push('lean ' + handSpanReport(root, desk.group));
+      } else {
+        root.position.z -= 0.62;
+        root.position.x += (spec.standX || 0);
+        root.updateWorldMatrix(true, true);
+      }
+    } else if (desk.chair) {
+      // a rig left standing: no chair, and it stands behind the desk rather than in it
+      root.position.z -= 0.42;
+      root.updateWorldMatrix(true, true);
+    }
+
+    desk.modelRoot = root;
+    desk.modelPose = pose;
+    console.info('[model]', desk.emp.name, url.split('/').pop(), pose, reported.join(' | '));
+  }, undefined, (err) => {
+    console.warn('model failed, keeping stand-in:', url, err && err.message);
+  });
+}
+
+// ---------------------------------------------------------------- layout
+const DESKS = [];
+const deskRoot = new THREE.Group();
+scene.add(deskRoot);
+
+// a diagonal row, not a line-up: the first desk sits close to the camera, the last recedes
+const LAYOUT = [
+  { x: -2.65, z: 1.75, ry: 0.34 },
+  { x: -0.65, z: 1.00, ry: 0.22 },
+  { x: 1.35, z: 0.30, ry: 0.10 },
+  { x: 3.35, z: -0.40, ry: -0.04 },
+  { x: 5.35, z: -1.10, ry: -0.18 },
+  { x: 7.35, z: -1.80, ry: -0.30 }
+];
+
+// Fourteen more desks, empty: a real floor has empty desks, and a room with six desks in a hall
+// reads as a showroom. They are instanced - one draw call per material for all fourteen.
+const EMPTY_SPOTS = (() => {
+  const out = [];
+  for (const row of [{ z: -4.7, dy: -0.16 }, { z: -7.7, dy: -0.30 }]) {
+    for (let i = 0; i < 7; i++) {
+      out.push({ x: -8.2 + i * 2.72, z: row.z + i * 0.06, ry: 0.30 + row.dy });
+    }
+  }
+  return out;
+})();
+
+// ---------------------------------------------------------------- dressing
+// Twenty desks in the room: six staffed, fourteen empty. Everything that repeats is one
+// InstancedMesh per geometry+material, so the whole dressing costs a handful of draw calls.
+
+function buildEmptyDesks() {
+  const parts = [];
+  const add = (w, h, d, mat, x, y, z) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    parts.push({ mat, g });
+  };
+  add(1.62, 0.06, 0.85, M.deskTop, 0, 0.74, 0);
+  for (const sx of [-0.72, 0.72]) for (const sz of [-0.32, 0.32]) add(0.075, 0.72, 0.075, M.metal, sx, 0.36, sz);
+  add(0.26, 0.02, 0.18, M.metal, -0.54, 0.77, -0.02);
+  add(0.05, 0.2, 0.05, M.metal, -0.54, 0.87, -0.02);
+  add(0.88, 0.52, 0.03, M.dark, -0.54, 1.13, -0.02);
+
+  const byMat = new Map();
+  for (const p of parts) {
+    if (!byMat.has(p.mat)) byMat.set(p.mat, []);
+    byMat.get(p.mat).push(p.g);
+  }
+  const dummy = new THREE.Object3D();
+  for (const [mat, geos] of byMat) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const inst = new THREE.InstancedMesh(merged, mat, EMPTY_SPOTS.length);
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    EMPTY_SPOTS.forEach((sp, i) => {
+      dummy.position.set(sp.x, 0, sp.z);
+      dummy.rotation.set(0, sp.ry, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    deskRoot.add(inst);
+  }
+}
+
+// ---------------------------------------------------------------- real chairs
+// A CC0 office chair under every desk. The staffed six get a clone, the fourteen empty desks get
+// one InstancedMesh per chair material.
+let chairProto = null;
+function loadChairProto() {
+  if (chairProto) return Promise.resolve(chairProto);
+  return new Promise((resolve) => {
+    new GLTFLoader().load('./assets/chairs/modern_arm_chair_01_1k.gltf', (gltf) => {
+      const root = gltf.scene;
+      root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      const b1 = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      b1.getSize(size);
+      root.scale.setScalar(0.95 / Math.max(size.y, 1e-3));   // a desk chair is ~0.95 m tall
+      const b2 = new THREE.Box3().setFromObject(root);
+      root.position.y -= b2.min.y;                            // stand it on the floor
+      chairProto = root;
+      resolve(root);
+    }, undefined, (e) => { console.warn('[chair] failed', e && e.message); resolve(null); });
+  });
+}
+
+async function dressChairs() {
+  const proto = await loadChairProto();
+  if (!proto) return;
+  for (const desk of DESKS) {
+    if (desk.chair) desk.chair.visible = false;
+    const c = proto.clone(true);
+    c.position.set(0, 0, -0.56);
+    desk.group.add(c);
+    desk.chairModel = c;
+  }
+
+  proto.updateMatrixWorld(true);
+  const byMat = new Map();
+  proto.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    if (!byMat.has(o.material)) byMat.set(o.material, []);
+    byMat.get(o.material).push(g);
+  });
+  const dummy = new THREE.Object3D();
+  for (const [mat, geos] of byMat) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const inst = new THREE.InstancedMesh(merged, mat, EMPTY_SPOTS.length);
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    EMPTY_SPOTS.forEach((sp, i) => {
+      dummy.position.set(sp.x, 0, sp.z - 0.56);
+      dummy.rotation.set(0, sp.ry, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    deskRoot.add(inst);
+  }
+}
+
+// Desk lamps, pendant globes, plants and a shelf wall. Every kind is one InstancedMesh, so the
+// whole dressing is about ten draw calls however many copies stand in the room.
+function dressProps() {
+  if (deskRoot.userData.props) return;
+  deskRoot.userData.props = true;
+
+  const spots = LAYOUT.map((l) => ({ x: l.x, z: l.z, ry: l.ry })).concat(EMPTY_SPOTS);
+  const dummy = new THREE.Object3D();
+
+  const instanced = (geo, mat, list, place, shadow = true) => {
+    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    inst.castShadow = shadow;
+    inst.receiveShadow = true;
+    list.forEach((sp, i) => {
+      place(dummy, sp);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    deskRoot.add(inst);
+    return inst;
+  };
+
+  // orange articulated desk lamp: base, upright, shade. The shade is emissive, so each desk has
+  // its own pool of light without paying for a real light per desk.
+  const lampOrange = new THREE.MeshStandardMaterial({ color: 0xf88603, roughness: 0.45, metalness: 0.25, emissive: 0xf88603, emissiveIntensity: 0.35 });
+  const lampDark = new THREE.MeshStandardMaterial({ color: 0x3b3f47, roughness: 0.5, metalness: 0.6 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0xffd2a0 });
+  const base = new THREE.CylinderGeometry(0.075, 0.085, 0.02, 16);
+  const stem = new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8);
+  const shade = new THREE.ConeGeometry(0.085, 0.13, 16, 1, true);
+  const bulb = new THREE.CircleGeometry(0.07, 16);
+  instanced(base, lampDark, spots, (d, sp) => { d.position.set(sp.x + 0.58, 0.78, sp.z + 0.2); d.rotation.set(0, sp.ry, 0); });
+  instanced(stem, lampOrange, spots, (d, sp) => { d.position.set(sp.x + 0.58, 0.95, sp.z + 0.2); d.rotation.set(0.22, sp.ry, 0.18); });
+  instanced(shade, lampOrange, spots, (d, sp) => { d.position.set(sp.x + 0.52, 1.12, sp.z + 0.16); d.rotation.set(Math.PI + 0.3, sp.ry, 0); });
+  instanced(bulb, glow, spots, (d, sp) => { d.position.set(sp.x + 0.52, 1.055, sp.z + 0.16); d.rotation.set(Math.PI / 2, sp.ry, 0); }, false);
+
+  // pendant globes over the row
+  const cord = new THREE.CylinderGeometry(0.022, 0.022, 0.95, 8);
+  const globe = new THREE.SphereGeometry(0.16, 20, 14);
+  const globeMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.35, emissive: 0xfff2dd, emissiveIntensity: 0.9 });
+  const pendants = [-6.4, -1.6, 3.2, 7.8].map((x, i) => ({ x, z: -0.6 - i * 0.5 }));
+  instanced(cord, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), pendants, (d, sp) => { d.position.set(sp.x, 3.25, sp.z); d.rotation.set(0, 0, 0); }, false);
+  instanced(globe, globeMat, pendants, (d, sp) => { d.position.set(sp.x, 2.62, sp.z); d.rotation.set(0, 0, 0); }, true);
+
+  // plants along the back and the right wall
+  const potGeo = new THREE.CylinderGeometry(0.19, 0.15, 0.34, 14);
+  const leafGeo = new THREE.IcosahedronGeometry(0.34, 1);
+  const plants = [
+    { x: -10.2, z: -8.4 }, { x: -6.9, z: -9.1 }, { x: 2.4, z: -9.0 }, { x: 6.2, z: -8.6 },
+    { x: 10.4, z: -6.4 }, { x: 11.1, z: -2.6 }, { x: 9.9, z: 1.6 }, { x: -11.2, z: 0.4 }
+  ];
+  instanced(potGeo, M.pot, plants, (d, sp) => { d.position.set(sp.x, 0.17, sp.z); d.rotation.set(0, 0, 0); });
+  instanced(leafGeo, M.leaf, plants, (d, sp) => { d.position.set(sp.x, 0.62, sp.z); d.rotation.set(0, 0, 0); d.scale.set(1, 1.35, 1); });
+  dummy.scale.set(1, 1, 1);
+
+  // a shelf wall on the right
+  const shelfMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6, metalness: 0.3 });
+  for (const y of [1.5, 2.1, 2.7]) {
+    deskRoot.add(box(0.12, 0.04, 3.2, shelfMat, 12.1, y, -2.2));
+  }
+}
+
+// procedural figures are the default; the W1 models sit behind ?figures=models
+// the Rocketbox models are the product; the blocky procedural figures are the fallback
+let forceProcedural = new URLSearchParams(location.search).get('figures') === 'procedural';
+
+function buildDesks(employees) {
+  for (const d of DESKS) deskRoot.remove(d.group);
+  DESKS.length = 0;
+  if (!deskRoot.userData.empties) { deskRoot.userData.empties = true; buildEmptyDesks(); }
+  dressProps();
+  employees.forEach((emp, i) => {
+    const l = LAYOUT[i % LAYOUT.length];
+    const pos = new THREE.Vector3(l.x, 0, l.z);
+    const desk = makeDesk(emp, i, pos, l.ry);
+    deskRoot.add(desk.group);
+    DESKS.push(desk);
+    if (!forceProcedural) attachModel(desk);
+  });
+  dressChairs();
+}
+
+// ---------------------------------------------------------------- chips (DOM)
+const chipsEl = document.getElementById('chips');
+const chipEls = new Map();
+const headWorld = new THREE.Vector3();
+
+function buildChips(employees) {
+  chipsEl.innerHTML = '';
+  chipEls.clear();
+  if (PUBLIC_MODE) { chipsEl.style.display = 'none'; return; }
+  employees.forEach((emp) => {
+    const el = document.createElement('div');
+    el.className = 'chip-emp' + (emp.state === 'awaiting_approval' || emp.state === 'needs_decision' ? ' waiting' : '');
+    el.innerHTML = `<i class="sdot" style="background:${STATE_CSS[emp.state] || '#7A8494'}"></i><span class="nm"></span><span class="st"></span>`;
+    el.querySelector('.nm').textContent = emp.name;
+    el.querySelector('.st').textContent = STATE_AR[emp.state] || emp.state;
+    el.addEventListener('click', () => focusEmployee(emp.employee_id));
+    chipsEl.appendChild(el);
+    chipEls.set(emp.employee_id, el);
+  });
+}
+
+function updateChips() {
+  for (const desk of DESKS) {
+    const el = chipEls.get(desk.emp.employee_id);
+    if (!el) continue;
+    desk.person.head.getWorldPosition(headWorld);
+    const v = headWorld.clone();
+    v.y += 0.26;
+    v.project(camera);
+    const behind = v.z > 1;
+    const x = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    const id = desk.emp.employee_id;
+    const sel = focusedId === id;
+    const show = !behind && (sel || hoveredId === id);
+    el.classList.toggle('sel', sel);
+    el.style.opacity = show ? '1' : '0';
+    el.style.pointerEvents = show ? 'auto' : 'none';
+  }
+}
+
+// ---------------------------------------------------------------- UI wiring
+const panel = document.getElementById('panel');
+const pName = document.getElementById('pName');
+const pRole = document.getElementById('pRole');
+const pState = document.getElementById('pState');
+const pTask = document.getElementById('pTask');
+const pStep = document.getElementById('pStep');
+const pProg = document.getElementById('pProg');
+const pArtifacts = document.getElementById('pArtifacts');
+const pEvents = document.getElementById('pEvents');
+const pRef = document.getElementById('pRef');
+const pOpen = document.getElementById('pOpen');
+const pClose = document.getElementById('pClose');
+const pBack = document.getElementById('pBack');
+const countsEl = document.getElementById('counts');
+const sourceBadge = document.getElementById('sourceBadge');
+const stampEl = document.getElementById('stamp');
+const roomLabel = document.getElementById('roomLabel');
+
+let focusedId = null;
+let hoveredId = null;
+let camAnim = null;
+let latestState = null;
+
+function fmtTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+}
+
+function setPanel(emp) {
+  pName.textContent = emp.name;
+  pRole.textContent = emp.role;
+  pState.textContent = STATE_AR[emp.state] || emp.state;
+  pState.style.color = STATE_CSS[emp.state] || '#9AA3B2';
+  pState.style.borderColor = (STATE_CSS[emp.state] || '#9AA3B2') + '66';
+  pTask.textContent = emp.current_task || 'مفيش شغل مفتوح';
+  pStep.textContent = emp.step || '';
+  pProg.style.width = typeof emp.progress === 'number' ? `${Math.round(emp.progress * 100)}%` : '0%';
+  pProg.style.background = STATE_CSS[emp.state] || '#F88603';
+
+  pArtifacts.innerHTML = '';
+  if (!emp.artifacts.length) {
+    const li = document.createElement('li');
+    li.textContent = 'مفيش أثر متسجل على الموظف ده دلوقتي';
+    pArtifacts.appendChild(li);
+  } else {
+    emp.artifacts.forEach((a) => {
+      const li = document.createElement('li');
+      if (a.url) {
+        const link = document.createElement('a');
+        link.href = a.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = a.label || a.url;
+        li.appendChild(link);
+      } else li.textContent = a.label || 'أثر';
+      pArtifacts.appendChild(li);
+    });
+  }
+
+  pEvents.innerHTML = '';
+  if (!emp.events.length) {
+    const li = document.createElement('li');
+    li.textContent = 'مفيش حركة مسجلة';
+    pEvents.appendChild(li);
+  } else {
+    emp.events.slice(0, 6).forEach((ev) => {
+      const li = document.createElement('li');
+      const t = document.createElement('time');
+      t.textContent = fmtTime(ev.ts);
+      li.appendChild(t);
+      li.appendChild(document.createTextNode(ev.text || ''));
+      pEvents.appendChild(li);
+    });
+  }
+
+  pRef.textContent = emp.ref ? `المرجع: ${emp.ref}` : '';
+  if (emp.thread_url) {
+    pOpen.hidden = false;
+    pOpen.href = emp.thread_url;
+  } else {
+    pOpen.hidden = true;
+  }
+}
+
+function focusEmployee(id) {
+  if (PUBLIC_MODE) return;              // the public view has no per-person panel
+  const desk = DESKS.find((d) => d.emp.employee_id === id);
+  if (!desk) return;
+  focusedId = id;
+  controls.autoRotate = false;
+  controls.enabled = false;
+
+  const head = new THREE.Vector3();
+  desk.person.head.getWorldPosition(head);
+  const dir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), desk.group.rotation.y);
+  const camPos = head.clone()
+    .add(new THREE.Vector3(0, 0.12, 0))
+    .add(dir.multiplyScalar(0.95))
+    .add(new THREE.Vector3(0, 0.05, 0));
+  camPos.y = Math.max(camPos.y, head.y + 0.05);
+
+  // pan the frame so the employee sits left of centre (the panel owns the right side)
+  const fwd = head.clone().sub(camPos).normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const wide = window.innerWidth > 720;
+  const shift = right.multiplyScalar(wide ? 0.5 : 0);
+  camPos.add(shift);
+
+  camAnim = {
+    t: 0,
+    dur: 0.9,
+    fromPos: camera.position.clone(),
+    toPos: camPos,
+    fromTarget: controls.target.clone(),
+    toTarget: head.clone().setY(head.y - 0.06).add(shift)
+  };
+
+  setPanel(desk.emp);
+  panel.classList.add('open');
+  panel.setAttribute('aria-hidden', 'false');
+  updateChips();
+}
+
+function goHome() {
+  focusedId = null;
+  controls.enabled = false;
+  camAnim = {
+    t: 0,
+    dur: 0.9,
+    fromPos: camera.position.clone(),
+    toPos: HOME_POS.clone(),
+    fromTarget: controls.target.clone(),
+    toTarget: HOME_TARGET.clone()
+  };
+  panel.classList.remove('open');
+  panel.setAttribute('aria-hidden', 'true');
+  updateChips();
+}
+
+pClose.addEventListener('click', goHome);
+pBack.addEventListener('click', goHome);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') goHome(); });
+
+// click / tap on a desk or person opens that employee
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downAt = null;
+
+function pickEmployee(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObject(deskRoot, true);
+  for (const hit of hits) {
+    let node = hit.object;
+    while (node && node !== deskRoot) {
+      if (node.userData && node.userData.employeeId) return node.userData.employeeId;
+      node = node.parent;
+    }
+  }
+  return null;
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
+});
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downAt) return;
+  const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
+  const quick = performance.now() - downAt.t < 700;
+  downAt = null;
+  if (moved > 8 || !quick) return;
+  const id = pickEmployee(e.clientX, e.clientY);
+  if (id) focusEmployee(id);
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.buttons) return;
+  const id = pickEmployee(e.clientX, e.clientY);
+  hoveredId = id;
+  renderer.domElement.style.cursor = id ? 'pointer' : 'grab';
+});
+renderer.domElement.addEventListener('pointerleave', () => { hoveredId = null; });
+
+// ---------------------------------------------------------------- state sync
+async function fetchState() {
+  const res = await fetch('./state.json', { cache: 'no-store' });   // static export: no server to ask
+  if (res.status === 401) {
+    showLogin();                     // the private view needs a session; the public one never does
+    throw new Error('auth_required');
+  }
+  if (!res.ok) throw new Error('state ' + res.status);
+  return res.json();
+}
+
+// a small password gate for the private view: the API is closed, so the page asks once
+let loginShown = false;
+function showLogin() {
+  if (loginShown) return;
+  loginShown = true;
+  const box = document.createElement('div');
+  box.id = 'login';
+  box.dir = 'rtl';
+  box.style.cssText = 'position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(6,7,10,.94);font:14px/1.6 system-ui;color:#e8e6e1';
+  box.innerHTML = `
+    <form style="background:#12141a;border:1px solid rgba(248,134,3,.4);border-radius:14px;padding:22px;width:min(320px,86vw);display:flex;flex-direction:column;gap:10px">
+      <div style="color:#F88603;font-weight:700;font-size:16px">المكتب الحي — عرض خاص</div>
+      <div style="color:#9aa0ad;font-size:12px">الأعداد متاحة من غير دخول على <code dir="ltr" style="display:inline-block;background:#0b0d12;border-radius:4px;padding:1px 5px;color:#FCC603">?public=1</code>. الأسماء والتفاصيل محتاجة كلمة السر.</div>
+      <input id="pw" type="password" autocomplete="current-password" placeholder="كلمة السر"
+        style="background:#0b0d12;border:1px solid #2a2e37;border-radius:8px;padding:9px 10px;color:#e8e6e1;font:14px system-ui" />
+      <button type="submit" style="background:#F88603;border:0;border-radius:8px;padding:9px 10px;color:#111;font:600 14px system-ui;cursor:pointer">دخول</button>
+      <div id="pwerr" style="color:#ff7a7a;font-size:12px;min-height:16px"></div>
+      <a href="?public=1" style="color:#FCC603;font-size:12px;text-decoration:none">← افتح العرض العام بدل كده</a>
+    </form>`;
+  document.body.appendChild(box);
+  const form = box.querySelector('form');
+  const err = box.querySelector('#pwerr');
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    err.textContent = '';
+    const password = box.querySelector('#pw').value;
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+    if (r.ok) { location.reload(); return; }
+    err.textContent = 'كلمة السر غلط';
+  };
+  box.querySelector('#pw').focus();
+}
+
+function applyState(state, first) {
+  latestState = state;
+  const employees = state.employees || [];
+  if (state.force_procedural) forceProcedural = true;
+  if (state.force_models) forceProcedural = false;
+
+  if (first) {
+    buildDesks(employees);
+    dressChairs();
+    buildChips(employees);
+    buildMobileStrip();
+  } else {
+    // update existing desks in place
+    const byId = new Map(employees.map((e) => [e.employee_id, e]));
+    for (const desk of DESKS) {
+      const fresh = byId.get(desk.emp.employee_id);
+      if (!fresh) continue;
+      const changed = fresh.state !== desk.emp.state;
+      desk.emp = { ...desk.emp, ...fresh };
+      drawScreen(desk.screenTex, desk.emp);
+      const col = STATE_COLOR[desk.emp.state] || 0x7a8494;
+      desk.ringMat.color.setHex(col);
+      desk.glow.color.setHex(col);
+      const chip = chipEls.get(desk.emp.employee_id);
+      if (chip) {
+        chip.querySelector('.st').textContent = STATE_AR[desk.emp.state] || desk.emp.state;
+        chip.querySelector('.sdot').style.background = STATE_CSS[desk.emp.state] || '#7A8494';
+        chip.classList.toggle('waiting', desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision');
+      }
+      if (changed) desk.ringMat.opacity = 1;
+    }
+    buildMobileStrip();
+    if (focusedId) {
+      const emp = employees.find((e) => e.employee_id === focusedId);
+      if (emp) setPanel(emp);
+    }
+  }
+
+  // counters: the public view is told them by the server, so no per-person state is on the client
+  const counts = { working: 0, awaiting_approval: 0, done: 0, idle: 0 };
+  if (PUBLIC_MODE && state.counts) {
+    Object.assign(counts, state.counts);
+  } else {
+    employees.forEach((e) => {
+      const key = e.state === 'needs_decision' ? 'awaiting_approval' : e.state;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+  }
+  countsEl.innerHTML = '';
+  [['working', 'شغال'], ['awaiting_approval', 'محتاج قرار'], ['done', 'خلص']].forEach(([k, label]) => {
+    const el = document.createElement('div');
+    el.className = 'count';
+    el.innerHTML = `<i style="background:${STATE_CSS[k]}"></i><b>${counts[k] || 0}</b><span>${label}</span>`;
+    countsEl.appendChild(el);
+  });
+
+  // source + room
+  const live = state.source === 'live';
+  sourceBadge.textContent = SNAPSHOT
+    ? 'لقطة — مش live'
+    : (PUBLIC_MODE
+      ? (live ? 'عرض عام — أعداد بس' : 'عرض عام — عيّنة محلية')
+      : (live ? 'حي — company_ops_room' : 'مصدر محلي (مش live)'));
+  sourceBadge.className = 'badge' + (live ? ' live' : '');
+  sourceBadge.title = state.note || '';
+  stampEl.textContent = 'آخر قراءة ' + fmtTime(state.generated_at);
+  if (PUBLIC_MODE) {
+    roomLabel.textContent = `${state.total || employees.length} مكاتب — عرض عام بالأعداد`;
+  } else if (state.room && state.room.label) {
+    roomLabel.textContent = state.room.label + (state.room.note ? ' — ' + state.room.note : '');
+  } else {
+    roomLabel.textContent = `${employees.length} موظفين — ${counts.working || 0} شغال`;
+  }
+}
+
+// ---------------------------------------------------------------- completion alerts
+// A request that reaches done/delivery raises an alert that carries the evidence, not
+// just "تم": the task, who finished it, and the artifact/verification reference.
+// Browser notification when the user allowed it, an in-page card otherwise.
+// the dedupe lives in alerts.js so a node test can drive it without a browser
+const alertHost = (() => {
+  const el = document.createElement('div');
+  el.id = 'alerts';
+  el.style.cssText = 'position:fixed;top:58px;inset-inline-end:12px;z-index:120;display:flex;flex-direction:column;gap:8px;max-width:min(360px,88vw);pointer-events:none';
+  document.body.appendChild(el);
+  return el;
+})();
+
+function evidenceOf(emp) {
+  const a = (emp.artifacts || [])[0];
+  if (a && (a.label || a.url)) return { text: a.label || 'دليل', url: a.url || null };
+  if (emp.verification) return { text: emp.verification.label || emp.verification, url: emp.verification.url || null };
+  const ev = (emp.events || [])[(emp.events || []).length - 1];
+  if (ev && ev.text) return { text: ev.text, url: null };
+  return { text: 'من غير دليل مرفق', url: null };
+}
+
+function alertText(emp) {
+  const task = emp.current_task || emp.role || 'طلب';
+  const ev = evidenceOf(emp);
+  // keep the evidence path relative: it must resolve on whatever host the scene is open from
+  const body = emp.name + ' خلّص: ' + task + '\nالدليل: ' + ev.text + (ev.url ? '\n' + ev.url : '');
+  return { title: 'خلص طلب — ' + emp.name, body, task, ev };
+}
+
+function inPageAlert(emp) {
+  const { title, body, ev } = alertText(emp);
+  const card = document.createElement('div');
+  card.className = 'alert-card';
+  card.style.cssText = 'pointer-events:auto;background:rgba(18,20,26,.96);border:1px solid rgba(248,134,3,.55);border-inline-start:4px solid #F88603;border-radius:10px;padding:10px 12px;color:#e8e6e1;font:13px/1.6 system-ui;box-shadow:0 10px 30px rgba(0,0,0,.45);cursor:pointer';
+  const lines = body.split('\n').map((l) => {
+    const safe = l.replace(/[<>&]/g, '');
+    // a path/URL keeps its own direction so it reads left-to-right inside the RTL card
+    const ltr = /^\s*\//.test(safe);
+    return '<div' + (ltr ? ' dir="ltr" style="text-align:left;color:#9fc0ff"' : '') + '>' + safe + '</div>';
+  }).join('');
+  card.innerHTML = '<div style="color:#F88603;font-weight:600;margin-bottom:2px">' + title + '</div>' + lines
+    + (ev.url ? '<a href="' + ev.url + '" target="_blank" style="color:#FCC603">افتح الدليل</a>' : '');
+  card.onclick = () => { if (window.__peto && emp.employee_id) window.__peto.instantFocus(emp.employee_id); };
+  alertHost.appendChild(card);
+  setTimeout(() => { card.style.transition = 'opacity .6s'; card.style.opacity = '0'; setTimeout(() => card.remove(), 700); }, 18000);
+  return card;
+}
+
+function notifyDone(emp) {
+  const { title, body, ev } = alertText(emp);
+  const wants = ('Notification' in window) && Notification.permission === 'granted';
+  if (wants) {
+    try {
+      const n = new Notification(title, { body, tag: 'peto-done-' + emp.employee_id, dir: 'rtl', lang: 'ar' });
+      n.onclick = () => { window.focus(); if (window.__peto) window.__peto.instantFocus(emp.employee_id); };
+    } catch (err) { console.warn('notification failed, falling back', err); inPageAlert(emp); return; }
+  }
+  // the in-page card always shows, so the alert is visible even with the tab in front
+  inPageAlert(emp);
+  console.info('[alert] ' + title + ' | ' + ev.text + (ev.url ? ' | ' + ev.url : ''));
+}
+
+const completionWatcher = createCompletionWatcher({ fire: notifyDone });
+
+function watchCompletions(state, first) {
+  if (PUBLIC_MODE) return;              // an alert carries a name and a task: private view only
+  // one alert per (employee, task, state); the first read only primes
+  completionWatcher.update(state.employees, { prime: !!first });
+}
+
+// a real click is required before the browser will grant notification permission
+const notifyBtn = (() => {
+  if (PUBLIC_MODE) return null;          // public view has no alerts to subscribe to
+  if (!('Notification' in window)) return null;
+  const b = document.createElement('button');
+  b.id = 'notifyBtn';
+  b.textContent = 'إشعارات التليفون';
+  b.style.cssText = 'position:fixed;bottom:44px;left:12px;z-index:121;background:rgba(248,134,3,.14);border:1px solid rgba(248,134,3,.5);color:#F88603;border-radius:8px;padding:5px 10px;font:12px/1.2 system-ui;cursor:pointer';
+  const refresh = () => {
+    const st = Notification.permission;
+    b.textContent = st === 'granted' ? 'إشعارات التليفون: مفعّلة' : st === 'denied' ? 'إشعارات التليفون: مرفوضة (هيظهر كارت في الصفحة)' : 'إشعارات التليفون';
+    b.style.opacity = st === 'granted' ? '.75' : '1';
+  };
+  b.onclick = async () => {
+    try { await Notification.requestPermission(); } catch (err) { console.warn('permission request failed', err); }
+    refresh();
+  };
+  refresh();
+  document.body.appendChild(b);
+  return b;
+})();
+
+async function sync(first = false) {
+  try {
+    const state = await fetchState();
+    applyState(state, first);
+    watchCompletions(state, first);
+    if (first) document.getElementById('loading').classList.add('done');
+  } catch (err) {
+    console.error('sync failed', err);
+    if (first) {
+      document.getElementById('loading').innerHTML = '<span>مش قادر أقرأ الحالة — السيرفر شغال؟</span>';
+    }
+  }
+}
+
+// ---------------------------------------------------------------- animation
+const clock = new THREE.Clock();
+const tmpV = new THREE.Vector3();
+
+function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+function posePerson(desk, t) {
+  const { person, emp } = desk;
+  const phase = desk.index * 1.7;
+  const state = emp.state;
+  const breathe = Math.sin(t * 1.5 + phase) * 0.012;
+
+  person.torsoPivot.position.y = 0.5 + breathe * 0.4;
+  person.torsoPivot.rotation.x = -0.02 + breathe;
+  person.head.rotation.x = 0.02 + Math.sin(t * 0.7 + phase) * 0.03;
+  person.head.rotation.y = Math.sin(t * 0.42 + phase * 1.3) * 0.12;
+  person.head.rotation.z = Math.sin(t * 0.31 + phase) * 0.02;
+
+  if (state === 'working') {
+    person.torsoPivot.rotation.x = 0.08;
+    person.head.rotation.x = 0.12 + Math.sin(t * 0.9 + phase) * 0.03;
+    person.head.rotation.y = Math.sin(t * 0.5 + phase) * 0.07;
+    const tapL = Math.sin(t * 9 + phase) * 0.05;
+    const tapR = Math.sin(t * 9 + phase + 1.9) * 0.05;
+    person.armL.shoulder.rotation.set(-0.34 + tapL * 0.4, 0, -0.12);
+    person.armL.elbow.rotation.set(-1.5 + tapL, 0, 0);
+    person.armR.shoulder.rotation.set(-0.34 + tapR * 0.4, 0, 0.12);
+    person.armR.elbow.rotation.set(-1.5 + tapR, 0, 0);
+  } else if (state === 'awaiting_approval' || state === 'needs_decision') {
+    // leaning back, hands off the keyboard, looking around — reads as "waiting on a decision"
+    person.torsoPivot.rotation.x = -0.16;
+    person.head.rotation.x = -0.06 + Math.sin(t * 0.8 + phase) * 0.03;
+    person.head.rotation.y = Math.sin(t * 0.35 + phase) * 0.28;
+    person.head.rotation.z = 0.04;
+    person.armL.shoulder.rotation.set(-0.42, 0, -0.2);
+    person.armL.elbow.rotation.set(-1.2, 0, 0);
+    person.armR.shoulder.rotation.set(-0.4, 0, 0.22);
+    person.armR.elbow.rotation.set(-1.25, 0, 0);
+  } else if (state === 'done') {
+    person.torsoPivot.rotation.x = -0.06;
+    person.head.rotation.x = -0.02;
+    person.armL.shoulder.rotation.set(-0.36, 0, -0.12);
+    person.armL.elbow.rotation.set(-1.45, 0, 0);
+    person.armR.shoulder.rotation.set(-0.36, 0, 0.12);
+    person.armR.elbow.rotation.set(-1.45, 0, 0);
+  } else {
+    person.armL.shoulder.rotation.set(-0.5, 0, -0.14);
+    person.armL.elbow.rotation.set(-1.1, 0, 0);
+    person.armR.shoulder.rotation.set(-0.5, 0, 0.14);
+    person.armR.elbow.rotation.set(-1.1, 0, 0);
+  }
+}
+
+const DEBUG = ['1', 'fps'].includes(new URLSearchParams(location.search).get('debug'));
+const fpsEl = (() => {
+  if (!DEBUG) return null;
+  const el = document.createElement('div');
+  el.id = 'fps';
+  el.dir = 'ltr';
+  el.style.cssText = 'position:fixed;bottom:104px;right:10px;z-index:99;font:11px/1.2 ui-monospace,monospace;color:#FCC603;background:rgba(14,15,20,.72);padding:4px 7px;border-radius:6px;pointer-events:none';
+  el.textContent = '-- fps';
+  document.body.appendChild(el);
+  return el;
+})();
+let fpsFrames = 0, fpsLast = performance.now();
+
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  updateWalker(dt);
+  const t = clock.elapsedTime;
+  if (fpsEl) {
+    fpsFrames += 1;
+    const now = performance.now();
+    if (now - fpsLast > 500) {
+      const fps = (fpsFrames * 1000) / (now - fpsLast);
+      fpsEl.textContent = fps.toFixed(0) + ' fps · ' + renderer.info.render.calls + ' calls · ' + (renderer.info.render.triangles / 1000).toFixed(0) + 'k tris';
+      fpsFrames = 0; fpsLast = now;
+    }
+  }
+
+  // camera tween
+  if (camAnim) {
+    camAnim.t = Math.min(1, camAnim.t + dt / camAnim.dur);
+    const k = easeInOut(camAnim.t);
+    camera.position.lerpVectors(camAnim.fromPos, camAnim.toPos, k);
+    controls.target.lerpVectors(camAnim.fromTarget, camAnim.toTarget, k);
+    camera.lookAt(controls.target);
+    if (camAnim.t >= 1) {
+      controls.enabled = true;
+      controls.autoRotate = !focusedId;
+      camAnim = null;
+    }
+  } else {
+    controls.update();
+  }
+
+  for (const m of mixers) m.update(dt);
+  for (const desk of DESKS) {
+    if (desk.person.group.visible) posePerson(desk, t);
+    // ring pulse
+    const waiting = desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision';
+    const target = waiting ? 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.2 + desk.index)) : 0.8;
+    desk.ringMat.opacity += (target - desk.ringMat.opacity) * 0.06;
+    // screen glow follows state
+    const glowTarget = desk.emp.state === 'idle' ? 0.35 : desk.emp.state === 'awaiting_approval' ? 1.1 : 1.5;
+    desk.glow.intensity += (glowTarget - desk.glow.intensity) * 0.05;
+  }
+
+  dust.rotation.y = t * 0.01;
+  const pos = dust.geometry.attributes.position;
+  for (let i = 0; i < dustCount; i += 1) {
+    pos.array[i * 3 + 1] += Math.sin(t * 0.3 + i) * 0.0006;
+  }
+  pos.needsUpdate = true;
+
+  updateChips();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+// ---------------------------------------------------------------- boot
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  const hv = homeView();
+  HOME_POS = hv.pos;
+  HOME_TARGET = hv.target;
+  buildMobileStrip();
+  if (!focusedId && !camAnim) {
+    camera.position.copy(HOME_POS);
+    controls.target.copy(HOME_TARGET);
+    controls.update();
+  }
+});
+
+// ---------------------------------------------------------------- mobile employee strip
+const strip = document.createElement('div');
+strip.className = 'emp-strip';
+strip.id = 'empStrip';
+document.body.appendChild(strip);
+
+function buildMobileStrip() {
+  if (PUBLIC_MODE) { const el = document.getElementById('mstrip'); if (el) el.style.display = 'none'; return; }
+  if (window.innerWidth > 720) { strip.style.display = 'none'; return; }
+  strip.style.display = 'flex';
+  strip.innerHTML = '';
+  const emps = latestState ? latestState.employees : [];
+  emps.forEach((e) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'emp-pill' + (focusedId === e.employee_id ? ' on' : '');
+    b.innerHTML = `<i style="background:${STATE_CSS[e.state] || '#7A8494'}"></i><span>${e.name}</span>`;
+    b.addEventListener('click', () => focusEmployee(e.employee_id));
+    strip.appendChild(b);
+  });
+}
+
+document.getElementById('refreshBtn').addEventListener('click', () => sync(false));
+
+loadManifest().then(preloadSeats).then(addWalker).then(() => sync(true)).then(() => {
+  animate();
+  setInterval(() => sync(false), 6000);
+});
+
+// debug hook for screenshots
+window.__peto = { scene, camera, renderer, focusEmployee, goHome, get mixers() { return mixers; },
+  // headless proof hook: step every mixer by a fixed amount and redraw, so a frame pair
+  // does not depend on requestAnimationFrame being un-throttled
+  advance(seconds) {
+    for (const m of mixers) m.update(Number(seconds) || 0);
+    scene.updateMatrixWorld(true);
+    renderer.render(scene, camera);
+    return mixers.length;
+  },
+  snapshot() {
+    const v = new THREE.Vector3();
+    return DESKS.map((d) => {
+      const row = { id: d.emp.employee_id, head: null, lhand: null, rhand: null };
+      const root = d.modelRoot || d.person.group;
+      const head = firstBone(root, /head/i) || d.person.head;
+      if (head) { head.getWorldPosition(v); row.head = [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)]; }
+      const l = firstBone(root, /l_hand|lhand|left_hand/i);
+      const r = firstBone(root, /r_hand|rhand|right_hand/i);
+      if (l) { l.getWorldPosition(v); row.lhand = [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)]; }
+      if (r) { r.getWorldPosition(v); row.rhand = [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)]; }
+      return row;
+    });
+  },
+  setCam(px, py, pz, tx, ty, tz) { camAnim = null; controls.autoRotate = false; camera.position.set(px, py, pz); controls.target.set(tx, ty, tz); camera.lookAt(tx, ty, tz); return 'ok'; }, instantFocus(id) { focusEmployee(id); if (camAnim) { camAnim.t = 0.999; } }, get desks() { return DESKS; }, get walker() { return WALKER.group ? { x: +WALKER.group.position.x.toFixed(3), z: +WALKER.group.position.z.toFixed(3), dir: WALKER.dir } : null; }, get camAnim() { return camAnim; }, get focusedId() { return focusedId; } };
