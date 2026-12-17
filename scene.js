@@ -227,6 +227,7 @@ const ceiling = new THREE.Mesh(
 ceiling.rotation.x = Math.PI / 2;
 ceiling.position.y = 5.05;
 ceiling.receiveShadow = false;
+ceiling.userData.keep = true;   // the view culling toggles it, so the static merge leaves it alone
 scene.add(ceiling);
 
 // back + side walls
@@ -247,6 +248,7 @@ archRoot.add(box(0.16, 0.05, 22, archLine, 4.9, 4.94, -3.4));
 for (const x of [-11.9, 11.9]) for (const z of [-14, -8, -2, 4]) archRoot.add(box(0.55, 5.1, 0.55, archDark, x, 2.55, z));
 archRoot.add(box(26, 0.07, 0.04, archLine, 0, 3.55, -9.97));
 mergeDeskMeshes(archRoot);
+archRoot.children.forEach((c) => { c.userData.keep = true; });
 scene.add(archRoot);
 
 // wall slats for texture
@@ -1621,6 +1623,7 @@ function buildFloorPlan() {
   buildMeetingRoomBox(farRooms);
   buildPlayCorner(farRooms);
   mergeDeskMeshes(farRooms);
+  farRooms.children.forEach((c) => { c.userData.keep = true; });
   deskRoot.add(farRooms);
   bakeFloorLighting();
 }
@@ -2673,6 +2676,18 @@ const fpsEl = (() => {
 })();
 let fpsFrames = 0, fpsLast = performance.now();
 
+// View culling, applied on every render path (the animation loop and the headless frame hook):
+// from above the ceiling sits between the camera and the room, and the far meeting room and play
+// corner are behind the back wall from eye level. Neither is drawn where it cannot be seen.
+function applyViewCulling(cam) {
+  const aboveCeiling = cam.position.y > 4.6;
+  ceiling.visible = !aboveCeiling;
+  archRoot.visible = !aboveCeiling;
+  if (farRooms) farRooms.visible = cam.position.y > 3.2;
+}
+const _render = renderer.render.bind(renderer);
+renderer.render = (sc, cam) => { applyViewCulling(cam); return _render(sc, cam); };
+
 function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   updateWalker(dt);
@@ -2739,7 +2754,7 @@ function animate() {
 
   updateChips();
   layoutTags();
-  if (farRooms) farRooms.visible = camera.position.y > 3.2;
+
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
@@ -2790,7 +2805,7 @@ loadManifest().then(preloadSeats).then(addWalker).then(() => sync(true)).then(()
 });
 
 // debug hook for screenshots
-window.__peto = { controls, scene, camera, renderer, focusEmployee, goHome, get mixers() { return mixers; },
+window.__peto = { controls, scene, camera, renderer, ceiling, archRoot, focusEmployee, goHome, get mixers() { return mixers; },
   // headless proof hook: step every mixer by a fixed amount and redraw, so a frame pair
   // does not depend on requestAnimationFrame being un-throttled
   advance(seconds) {
