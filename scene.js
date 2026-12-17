@@ -68,7 +68,7 @@ function homeView() {
   const w = window.innerWidth, h = window.innerHeight;
   // eye level: the faces have to read, not the tops of heads
   // standing height down the centre aisle: the six desks, the two far zones and the ceiling
-  if (w <= 720) return { pos: new THREE.Vector3(0, 2.75, 16.5), target: new THREE.Vector3(0, -0.60, -7.6) };
+  if (w <= 720) return { pos: new THREE.Vector3(0, 3.90, 14.6), target: new THREE.Vector3(0, 1.75, -9.5) };
   return { pos: new THREE.Vector3(-2.80, 1.66, 7.05), target: new THREE.Vector3(0.45, 0.98, -0.5) };
 }
 let HOME_POS = homeView().pos;
@@ -2321,7 +2321,7 @@ function dressProps() {
   if (deskRoot.userData.props) return;
   deskRoot.userData.props = true;
 
-  const spots = LAYOUT.map((l) => ({ x: l.x, z: l.z, ry: l.ry }));
+  const spots = LAYOUT.map((l) => ({ x: l.x, z: l.z, ry: l.ry, y: l.y || 0 }));
   const dummy = new THREE.Object3D();
 
   const instanced = (geo, mat, list, place, shadow = true) => {
@@ -2347,10 +2347,10 @@ function dressProps() {
   const stem = new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8);
   const shade = new THREE.ConeGeometry(0.085, 0.13, 16, 1, true);
   const bulb = new THREE.CircleGeometry(0.07, 16);
-  instanced(base, lampDark, spots, (d, sp) => { d.position.set(sp.x + 0.58, 0.78, sp.z + 0.2); d.rotation.set(0, sp.ry, 0); });
-  instanced(stem, lampOrange, spots, (d, sp) => { d.position.set(sp.x + 0.58, 0.95, sp.z + 0.2); d.rotation.set(0.22, sp.ry, 0.18); });
-  instanced(shade, lampOrange, spots, (d, sp) => { d.position.set(sp.x + 0.52, 1.12, sp.z + 0.16); d.rotation.set(Math.PI + 0.3, sp.ry, 0); });
-  instanced(bulb, glow, spots, (d, sp) => { d.position.set(sp.x + 0.52, 1.055, sp.z + 0.16); d.rotation.set(Math.PI / 2, sp.ry, 0); }, false);
+  instanced(base, lampDark, spots, (d, sp) => { d.position.set(sp.x + 0.58, sp.y + 0.78, sp.z + 0.2); d.rotation.set(0, sp.ry, 0); });
+  instanced(stem, lampOrange, spots, (d, sp) => { d.position.set(sp.x + 0.58, sp.y + 0.95, sp.z + 0.2); d.rotation.set(0.22, sp.ry, 0.18); });
+  instanced(shade, lampOrange, spots, (d, sp) => { d.position.set(sp.x + 0.52, sp.y + 1.12, sp.z + 0.16); d.rotation.set(Math.PI + 0.3, sp.ry, 0); });
+  instanced(bulb, glow, spots, (d, sp) => { d.position.set(sp.x + 0.52, sp.y + 1.055, sp.z + 0.16); d.rotation.set(Math.PI / 2, sp.ry, 0); }, false);
 
   // pendant globes over the row
   const cord = new THREE.CylinderGeometry(0.018, 0.018, 0.82, 8);
@@ -2398,7 +2398,7 @@ function dressProps() {
   // material, so the whole lighting drama is a single draw call.
   const pools = [];
   for (const sp of spots) {
-    pools.push({ x: sp.x + 0.30, y: 0.784, z: sp.z + 0.04, ry: sp.ry, s: 1.0 });           // desk top
+    pools.push({ x: sp.x + 0.30, y: sp.y + 0.784, z: sp.z + 0.04, ry: sp.ry, s: 1.0 });     // desk top, on the deck
 
   }
   for (const sp of pendants) pools.push({ x: sp.x, y: 4.14, z: sp.z, ry: 0, s: 0.85, face: true });
@@ -2494,7 +2494,7 @@ function updateZoneTags() {
   // a department name belongs where a sign hangs. At eye level a name at ankle height reads as a
   // mistake, and a hanging sign for four departments in a 390 px frame collides with the people,
   // so the names live in the plan view only.
-  const planView = camera.position.y > 3.2;
+  const planView = camera.position.y > 4.3;
   for (const z of zoneAnchors) {
     if (!planView) { z.el.style.opacity = '0'; continue; }
     const v = z.pos.clone().applyMatrix4(camera.matrixWorldInverse);
@@ -2563,7 +2563,7 @@ function layoutTags() {
   const H = window.innerHeight;
   const offFrame = (x, y) => x < -30 || x > W + 30 || y < -30 || y > H + 30;
 
-  const planView = camera.position.y > 3.2;
+  const planView = camera.position.y > 4.3;
   for (const z of zoneAnchors) {
     if (!planView) { z.el.style.opacity = '0'; continue; }
     tagCamSpace.copy(z.pos).applyMatrix4(camera.matrixWorldInverse);
