@@ -52,7 +52,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 2.05;   // the look comes from exposure, not from more lights
+renderer.toneMappingExposure = 1.90;   // the look comes from exposure, not from more lights
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -83,17 +83,17 @@ controls.minDistance = 3.2;
 controls.maxDistance = window.innerWidth <= 720 ? 64 : 17;   // the phone view holds the whole floor
 controls.minPolarAngle = 0.55;
 controls.maxPolarAngle = 1.45;
-controls.autoRotate = true;
+controls.autoRotate = false;   // a calm room: the camera does not drift on its own
 controls.autoRotateSpeed = 0.22;
 controls.update();
 
 // ---------------------------------------------------------------- lights
 // Mobile budget: ONE directional key light plus ambient. The two RectAreaLights (LTC) and the
 // second spot are gone: LTC is the most expensive fragment path in three and every pixel of the
-// room paid for it. The key stays warm so the desk edges still catch the orange he approved.
-scene.add(new THREE.HemisphereLight(0xc9ab88, 0x232935, 4.90));
+// room paid for it. The key is neutral white: the orange lives on the floor and the furniture,
+scene.add(new THREE.HemisphereLight(0xeef2f8, 0x2b2f36, 4.30));
 
-const key = new THREE.DirectionalLight(0xffa14a, 5.2);
+const key = new THREE.DirectionalLight(0xf4f7fc, 4.40);
 key.position.set(-6.6, 7.2, 5.4);
 key.target.position.set(0.0, 0.8, -6.4);
 key.castShadow = true;
@@ -1783,9 +1783,9 @@ function dressProps() {
 
   // orange articulated desk lamp: base, upright, shade. The shade is emissive, so each desk has
   // its own pool of light without paying for a real light per desk.
-  const lampOrange = new THREE.MeshStandardMaterial({ color: 0xf88603, roughness: 0.45, metalness: 0.25, emissive: 0xf88603, emissiveIntensity: 0.35 });
+  const lampOrange = new THREE.MeshStandardMaterial({ color: 0xf88603, roughness: 0.45, metalness: 0.25, emissive: 0xf88603, emissiveIntensity: 0.10 });
   const lampDark = new THREE.MeshStandardMaterial({ color: 0x3b3f47, roughness: 0.5, metalness: 0.6 });
-  const glow = new THREE.MeshBasicMaterial({ color: 0xffd2a0 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const base = new THREE.CylinderGeometry(0.075, 0.085, 0.02, 16);
   const stem = new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8);
   const shade = new THREE.ConeGeometry(0.085, 0.13, 16, 1, true);
@@ -1798,7 +1798,7 @@ function dressProps() {
   // pendant globes over the row
   const cord = new THREE.CylinderGeometry(0.022, 0.022, 0.95, 8);
   const globe = new THREE.SphereGeometry(0.16, 20, 14);
-  const globeMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.35, emissive: 0xfff0d0, emissiveIntensity: 2.6 });
+  const globeMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.35, emissive: 0xeef4ff, emissiveIntensity: 2.2 });
   const pendants = [-6.4, -1.6, 3.2, 7.8].map((x, i) => ({ x, z: -0.6 - i * 0.5 }));
   instanced(cord, new THREE.MeshStandardMaterial({ color: 0x6b7078, roughness: 0.5, metalness: 0.7 }), pendants, (d, sp) => { d.position.set(sp.x, 3.25, sp.z); d.rotation.set(0, 0, 0); }, false);
   instanced(globe, globeMat, pendants, (d, sp) => { d.position.set(sp.x, 2.62, sp.z); d.rotation.set(0, 0, 0); }, true);
@@ -1822,9 +1822,9 @@ function dressProps() {
     c.width = c.height = 128;
     const ctx = c.getContext('2d');
     const g2 = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    g2.addColorStop(0, 'rgba(255,196,128,0.95)');
-    g2.addColorStop(0.42, 'rgba(255,168,88,0.42)');
-    g2.addColorStop(1, 'rgba(255,150,60,0)');
+    g2.addColorStop(0, 'rgba(255,255,255,0.80)');
+    g2.addColorStop(0.42, 'rgba(238,244,255,0.30)');
+    g2.addColorStop(1, 'rgba(226,236,255,0)');
     ctx.fillStyle = g2;
     ctx.fillRect(0, 0, 128, 128);
     const t = new THREE.CanvasTexture(c);
@@ -1832,7 +1832,7 @@ function dressProps() {
     return t;
   })();
   const poolMat = new THREE.MeshBasicMaterial({
-    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.44
+    map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.24
   });
   const poolGeo = new THREE.PlaneGeometry(2.6, 2.0);
   // every warm pool in the room lives in ONE instanced mesh: the light on each desk top, the
@@ -2583,21 +2583,14 @@ function animate() {
     // ring pulse, carried on the instance colour
     if (ringInst && ringInst.instanceColor) {
       const waiting = desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision';
-      const k = waiting ? 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(t * 2.2 + desk.index)) : 0.95;
+      const k = waiting ? 1.0 : 0.95;   // steady: the waiting desk holds one constant amber
       ringInst.setColorAt(desk.index, new THREE.Color(STATE_COLOR[desk.emp.state] || 0x7a8494).multiplyScalar(k));
       ringInst.instanceColor.needsUpdate = true;
     }
     // screen glow follows state
     const glowTarget = desk.emp.state === 'idle' ? 0.35 : desk.emp.state === 'awaiting_approval' ? 1.1 : 1.5;
-    desk.glow.intensity += (glowTarget - desk.glow.intensity) * 0.05;
+    desk.glow.intensity = glowTarget;   // set, never eased: no brightness animates over time
   }
-
-  dust.rotation.y = t * 0.01;
-  const pos = dust.geometry.attributes.position;
-  for (let i = 0; i < dustCount; i += 1) {
-    pos.array[i * 3 + 1] += Math.sin(t * 0.3 + i) * 0.0006;
-  }
-  pos.needsUpdate = true;
 
   updateChips();
   layoutTags();
