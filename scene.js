@@ -1516,7 +1516,7 @@ const ZONES = [
   { id: 'operations', name: 'التشغيل', x: 5.6, z: -10.2 }
 ];
 // PETO palette, pulled down to a floor tint so it never fights the charcoal room.
-const ZONE_TINT = [0x35240f, 0x1b2439, 0x302a11, 0x22262d];   // orange, blue, yellow, neutral
+const ZONE_TINT = [0x3d2b13, 0x202a41, 0x383014, 0x282c34];   // orange, blue, yellow, neutral
 const ZONE_STRIPE = [0xa8672a, 0x41639a, 0x94832c, 0x4a5260];
 const MEETING = { x: -5.6, z: -17.4, w: 8.4, d: 5.2 };
 const PLAY = { x: 5.6, z: -17.4, w: 7.6, d: 5.2 };
@@ -1559,7 +1559,7 @@ const EMPTY_SPOTS = ZONE_SLOTS.filter((sp) => !LAYOUT.some((l) => Math.hypot(l.x
 function buildFloorPlan() {
   if (deskRoot.userData.plan) return;
   deskRoot.userData.plan = true;
-  const walk = new THREE.MeshLambertMaterial({ color: 0x1d222b });   // clearly a corridor, not a gap
+  const walk = new THREE.MeshLambertMaterial({ color: 0x2a303b });   // clearly a corridor, not a gap
   walk.polygonOffset = true; walk.polygonOffsetFactor = -5; walk.polygonOffsetUnits = -5;
   const flat = (w, d, x, z, mat, y = 0.020) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
@@ -1617,6 +1617,8 @@ function buildFloorPlan() {
   flat(20.0, 3.0, 0, -6.0, walk);
   buildPartitions();
   buildReviewCorner();
+  buildZoneCluster(-8.0, -9.4, false);
+  buildZoneCluster(8.0, -9.4, true);
   // the far meeting room and the play corner sit behind the back wall: the eye-level home view
   // cannot see them, so they are not drawn there. The overhead view still gets them.
   farRooms = new THREE.Group();
@@ -1638,7 +1640,7 @@ function bakeFloorLighting() {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#1e242e';
+  ctx.fillStyle = '#282e39';
   ctx.fillRect(0, 0, W, H);
   const px = (x) => (x + 30) * (W / 60);
   const py = (z) => (z + 22) * (H / 44);
@@ -1688,6 +1690,31 @@ function buildReviewCorner() {
   g.add(box(1.8, 0.012, 0.05, amber, 0, 0.03, -0.56));
   g.position.set(RC.x, 0, RC.z);
   g.rotation.y = 0.38;
+  mergeDeskMeshes(g);
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  deskRoot.add(g);
+}
+
+// Content and operations hold one person each: one desk alone does not read as a department.
+// These clusters carry the zone - a standing board, a low table, two stools, a plant - without
+// pretending to be another desk. Architecture carries the emptiness.
+function buildZoneCluster(zx, zz, mirror) {
+  const g = new THREE.Group();
+  const m = mirror ? -1 : 1;
+  // a board on a stand, facing the aisle
+  g.add(box(1.7, 1.05, 0.06, M.dark, 0, 1.15, 0));
+  g.add(box(1.5, 0.86, 0.02, new THREE.MeshBasicMaterial({ color: 0x2b3a4c }), 0, 1.15, 0.04 * m));
+  g.add(box(0.06, 1.2, 0.06, M.metal, -0.6, 0.6, 0));
+  g.add(box(0.06, 1.2, 0.06, M.metal, 0.6, 0.6, 0));
+  // a low table and two stools
+  g.add(box(1.1, 0.05, 0.6, M.deskTop, 0, 0.44, 0.95));
+  for (const dx of [-0.35, 0.35]) g.add(box(0.06, 0.42, 0.06, M.metal, dx, 0.21, 0.95));
+  for (const dx of [-0.8, 0.8]) {
+    g.add(box(0.34, 0.04, 0.34, M.dark, dx, 0.42, 0.95));
+    g.add(box(0.05, 0.4, 0.05, M.metal, dx, 0.2, 0.95));
+  }
+  g.position.set(zx, 0, zz);
+  g.rotation.y = mirror ? Math.PI : 0;
   mergeDeskMeshes(g);
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   deskRoot.add(g);
@@ -2181,6 +2208,11 @@ function layoutTags() {
   for (const it of items) {
     const w = parseFloat(it.el.dataset.w) || it.el.offsetWidth || 60;
     const h = parseFloat(it.el.dataset.h) || it.el.offsetHeight || 18;
+    // every label stays inside the viewport with a margin: a zone name half off the screen
+    // reads as a bug, so it is clamped rather than dropped
+    const M = 10;
+    it.x = Math.min(Math.max(it.x, M + w / 2), W - M - w / 2);
+    it.y = Math.min(Math.max(it.y, M + h), H - M);
     const box = it.centre
       ? { l: it.x - w / 2, r: it.x + w / 2, t: it.y - h / 2, b: it.y + h / 2 }
       : { l: it.x - w / 2, r: it.x + w / 2, t: it.y - h, b: it.y };
