@@ -42,6 +42,26 @@ const STATE_CSS = {
   idle: '#7A8494'
 };
 
+// Three states, and the absence of a state. The scene never picks one of these itself: the kind
+// comes from the row the view returned, and a row that does not name a known state is absence.
+const KIND_OF = {
+  working: 'working',
+  awaiting_approval: 'waiting',
+  needs_decision: 'waiting',
+  blocked: 'fault',
+  error: 'fault',
+  failed: 'fault',
+  fault: 'fault'
+};
+const KIND_AR = { working: 'شغال', waiting: 'مستني قرار', fault: 'واقف — عطل', nodata: 'مفيش داتا' };
+const KIND_CSS = { working: '#F88603', waiting: '#FCC603', fault: '#E5484D', nodata: '#6B7280' };
+const KIND_COLOR = { working: 0xf88603, waiting: 0xfcc603, fault: 0xe5484d, nodata: 0x6b7280 };
+function kindOfEmp(e) {
+  if (!e) return 'nodata';
+  if (e.pending_approval === true) return 'waiting';
+  return KIND_OF[e.state] || e.kind || 'nodata';
+}
+
 const AR_FONT = '"Cairo","Noto Sans Arabic","Noto Kufi Arabic","Segoe UI",Tahoma,sans-serif';
 
 // ---------------------------------------------------------------- renderer
@@ -1678,6 +1698,26 @@ function mergeStatics() {
 
 // ---------------------------------------------------------------- layout
 const DESKS = [];
+// The view has no seat column, so the scene remembers which employee_id stands in which seat.
+// The identity is the employee_id: a person keeps their seat across refreshes, and a seat whose
+// row the view no longer returns is left empty rather than filled by whoever is next in the list.
+const SEAT_ASSIGN = new Map();
+function assignSeats(employees) {
+  const out = new Array(6).fill(null);
+  const taken = new Set();
+  for (const e of employees) {
+    const idx = SEAT_ASSIGN.get(e.employee_id);
+    if (typeof idx === 'number' && idx < 6 && !taken.has(idx)) { out[idx] = e; taken.add(idx); }
+  }
+  for (const e of employees) {
+    if (out.indexOf(e) >= 0) continue;
+    const idx = out.indexOf(null);
+    if (idx < 0) break;
+    out[idx] = e;
+    SEAT_ASSIGN.set(e.employee_id, idx);
+  }
+  return out;
+}
 let farRooms = null;
 const deskRoot = new THREE.Group();
 scene.add(deskRoot);
@@ -2455,10 +2495,27 @@ function buildDesks(employees) {
   buildZoneTags();
   if (!deskRoot.userData.empties) { deskRoot.userData.empties = true; buildEmptyDesks(); }
   dressProps();
-  employees.forEach((emp, i) => {
+  // Six seats, always drawn. Each seat takes the row the view returned for it, matched on
+  // employee_id; a seat the view did not answer for stays empty and says so.
+  const seats = assignSeats(employees);
+  seats.forEach((emp, i) => {
     const l = LAYOUT[i % LAYOUT.length];
     const pos = new THREE.Vector3(l.x, l.y || 0, l.z);
-    const desk = makeDesk(emp, i, pos, l.ry);
+    const row = emp || {
+      employee_id: 'seat-' + (i + 1),
+      name: '',
+      role: '',
+      state: null,
+      kind: 'nodata',
+      reason: 'مفيش داتا',
+      current_task: null,
+      step: '',
+      progress: null,
+      artifacts: [],
+      events: []
+    };
+    row.kind = emp ? kindOfEmp(emp) : 'nodata';
+    const desk = makeDesk(row, i, pos, l.ry);
     deskRoot.add(desk.group);
     DESKS.push(desk);
     if (!forceProcedural) attachModel(desk);
@@ -2536,7 +2593,21 @@ function buildTags(employees) {
   employees.forEach((emp) => {
     const el = document.createElement('div');
     el.className = 'nametag';
-    el.textContent = emp.display_name || emp.name || '';
+    const kind = emp.kind || kindOfEmp(emp);
+    el.innerHTML = '';
+    const dot = document.createElement('i');
+    dot.className = 'kdot';
+    dot.style.background = KIND_CSS[kind];
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = emp.display_name || emp.name || '';
+    const rs = document.createElement('span');
+    rs.className = 'rs';
+    // the reason is the row's own text. When the row names a state the scene has no drawing for,
+    // the row's own word is shown, never a label the scene made up.
+    const rawWord = emp.state && emp.state !== 'public' ? String(emp.state) : '';
+    rs.textContent = emp.reason || (kind === 'nodata' && rawWord ? rawWord : KIND_AR[kind]);
+    el.append(dot, nm, rs);
     tagLayer.appendChild(el);
     el.dataset.w = String(el.offsetWidth);
     el.dataset.h = String(el.offsetHeight);
@@ -2678,10 +2749,12 @@ function fmtTime(iso) {
 function setPanel(emp) {
   pName.textContent = emp.name;
   pRole.textContent = emp.role;
-  pState.textContent = STATE_AR[emp.state] || emp.state;
-  pState.style.color = STATE_CSS[emp.state] || '#9AA3B2';
-  pState.style.borderColor = (STATE_CSS[emp.state] || '#9AA3B2') + '66';
-  pTask.textContent = emp.current_task || 'مفيش شغل مفتوح';
+  const pk = emp.kind || kindOfEmp(emp);
+  pState.textContent = KIND_AR[pk] || pk;
+  pState.style.color = KIND_CSS[pk] || '#9AA3B2';
+  pState.style.borderColor = (KIND_CSS[pk] || '#9AA3B2') + '66';
+  const rawWord2 = emp.state && emp.state !== 'public' ? String(emp.state) : '';
+  pTask.textContent = emp.reason || emp.current_task || (pk === 'nodata' && rawWord2 ? rawWord2 : 'مفيش داتا');
   pStep.textContent = emp.step || '';
   pProg.style.width = typeof emp.progress === 'number' ? `${Math.round(emp.progress * 100)}%` : '0%';
   pProg.style.background = STATE_CSS[emp.state] || '#F88603';
@@ -2885,7 +2958,7 @@ function applyState(state, first) {
   if (first) {
     buildDesks(employees);
     dressChairs();
-    buildChips(employees);
+    buildChips(DESKS.map((d) => d.emp));
     buildMobileStrip();
   } else {
     // update existing desks in place
@@ -2914,26 +2987,32 @@ function applyState(state, first) {
     }
   }
 
-  // counters: the public view is told them by the server, so no per-person state is on the client
-  const counts = { working: 0, awaiting_approval: 0, done: 0, idle: 0 };
+  // The counters are counted from the same rows the avatars are built from. The public view is
+  // handed the server's count of those rows; the private view counts the rows it just received.
+  const counts = { working: 0, waiting: 0, fault: 0, nodata: 0 };
   if (PUBLIC_MODE && state.counts) {
-    Object.assign(counts, state.counts);
+    counts.working = state.counts.working || 0;
+    counts.waiting = state.counts.waiting || 0;
+    counts.fault = state.counts.fault || 0;
+    counts.nodata = DESKS.filter((d) => (d.emp.kind || kindOfEmp(d.emp)) === 'nodata').length;
   } else {
-    employees.forEach((e) => {
-      const key = e.state === 'needs_decision' ? 'awaiting_approval' : e.state;
-      counts[key] = (counts[key] || 0) + 1;
-    });
+    employees.forEach((e) => { counts[kindOfEmp(e)] += 1; });
   }
-  // the ceiling light reads the same pending_approval the counters read
-  const decisionWaiting = (counts.awaiting_approval || 0) > 0 || employees.some((e) => e.pending_approval === true);
+  const decisionWaiting = counts.waiting > 0;
   setDecisionLight(decisionWaiting);
   countsEl.innerHTML = '';
-  [['working', 'شغال'], ['awaiting_approval', 'محتاج قرار'], ['done', 'خلص']].forEach(([k, label]) => {
+  [['working', KIND_AR.working], ['waiting', KIND_AR.waiting], ['fault', KIND_AR.fault]].forEach(([k, label]) => {
     const el = document.createElement('div');
     el.className = 'count';
-    el.innerHTML = `<i style="background:${STATE_CSS[k]}"></i><b>${counts[k] || 0}</b><span>${label}</span>`;
+    el.innerHTML = `<i style="background:${KIND_CSS[k]}"></i><b>${counts[k] || 0}</b><span>${label}</span>`;
     countsEl.appendChild(el);
   });
+  if (counts.nodata) {
+    const el = document.createElement('div');
+    el.className = 'count';
+    el.innerHTML = `<i style="background:${KIND_CSS.nodata}"></i><b>${counts.nodata}</b><span>${KIND_AR.nodata}</span>`;
+    countsEl.appendChild(el);
+  }
 
   // source + room
   const live = state.source === 'live';
@@ -2946,7 +3025,9 @@ function applyState(state, first) {
   sourceBadge.title = state.note || '';
   stampEl.textContent = 'آخر قراءة ' + fmtTime(state.generated_at);
   if (PUBLIC_MODE) {
-    roomLabel.textContent = `${state.total || employees.length} مكاتب — عرض عام بالأعداد`;
+    roomLabel.textContent = state.error
+      ? 'المصدر: الـview مش متاحة — مفيش داتا'
+      : `${state.total || employees.length} مكاتب — عرض عام بالأعداد`;
   } else if (state.room && state.room.label) {
     roomLabel.textContent = state.room.label + (state.room.note ? ' — ' + state.room.note : '');
   } else {
@@ -3191,15 +3272,19 @@ function animate() {
         tb.spine.userData.typo = offS;
       }
     }
-    // ring pulse, carried on the instance colour
+    // Motion per state, carried on the instance colour so it costs nothing: working breathes,
+    // waiting blinks, a fault flashes fast, and an empty seat is still and dim.
     if (ringInst && ringInst.instanceColor) {
-      const waiting = desk.emp.state === 'awaiting_approval' || desk.emp.state === 'needs_decision';
-      const k = waiting ? 1.0 : 0.95;   // steady: the waiting desk holds one constant amber
-      ringInst.setColorAt(desk.index, new THREE.Color(STATE_COLOR[desk.emp.state] || 0x7a8494).multiplyScalar(k));
+      const kind = desk.emp.kind || kindOfEmp(desk.emp);
+      let k = 0.3;
+      if (kind === 'working') k = 0.68 + 0.32 * (0.5 + 0.5 * Math.sin(t * 2.1 + desk.index * 1.7));
+      else if (kind === 'waiting') k = Math.sin(t * 3.4) > 0 ? 1 : 0.18;
+      else if (kind === 'fault') k = Math.sin(t * 12) > 0 ? 1 : 0.12;
+      ringInst.setColorAt(desk.index, new THREE.Color(KIND_COLOR[kind] || 0x6b7280).multiplyScalar(k));
       ringInst.instanceColor.needsUpdate = true;
     }
-    // screen glow follows state
-    const glowTarget = desk.emp.state === 'idle' ? 0.35 : desk.emp.state === 'awaiting_approval' ? 1.1 : 1.5;
+    // screen glow follows the same kind
+    const glowTarget = desk.emp.kind === 'nodata' ? 0.3 : desk.emp.kind === 'waiting' ? 1.1 : 1.5;
     desk.glow.intensity = glowTarget;   // set, never eased: no brightness animates over time
   }
 
