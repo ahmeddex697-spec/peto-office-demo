@@ -56,6 +56,12 @@ const KIND_OF = {
 const KIND_AR = { working: 'شغال', waiting: 'مستني قرار', fault: 'واقف — عطل', nodata: 'مفيش داتا' };
 const KIND_CSS = { working: '#F88603', waiting: '#FCC603', fault: '#E5484D', nodata: '#6B7280' };
 const KIND_COLOR = { working: 0xf88603, waiting: 0xfcc603, fault: 0xe5484d, nodata: 0x6b7280 };
+const seenUnmapped = new Set();
+function noteUnmapped(word) {
+  if (seenUnmapped.has(word)) return;
+  seenUnmapped.add(word);
+  console.warn('[state] unmapped state word, shown as absence:', word);
+}
 function kindOfEmp(e) {
   if (!e) return 'nodata';
   if (e.pending_approval === true) return 'waiting';
@@ -2605,8 +2611,10 @@ function buildTags(employees) {
     rs.className = 'rs';
     // the reason is the row's own text. When the row names a state the scene has no drawing for,
     // the row's own word is shown, never a label the scene made up.
-    const rawWord = emp.state && emp.state !== 'public' ? String(emp.state) : '';
-    rs.textContent = emp.reason || (kind === 'nodata' && rawWord ? rawWord : KIND_AR[kind]);
+    // An unmapped state word never reaches a label: the slot says "مفيش داتا" and the raw word
+    // goes to the console for whoever is wiring the view.
+    if (kind === 'nodata' && emp.state) noteUnmapped(emp.state);
+    rs.textContent = emp.reason || KIND_AR[kind];
     el.append(dot, nm, rs);
     tagLayer.appendChild(el);
     el.dataset.w = String(el.offsetWidth);
@@ -2753,8 +2761,7 @@ function setPanel(emp) {
   pState.textContent = KIND_AR[pk] || pk;
   pState.style.color = KIND_CSS[pk] || '#9AA3B2';
   pState.style.borderColor = (KIND_CSS[pk] || '#9AA3B2') + '66';
-  const rawWord2 = emp.state && emp.state !== 'public' ? String(emp.state) : '';
-  pTask.textContent = emp.reason || emp.current_task || (pk === 'nodata' && rawWord2 ? rawWord2 : 'مفيش داتا');
+  pTask.textContent = emp.reason || emp.current_task || KIND_AR[pk] || 'مفيش داتا';
   pStep.textContent = emp.step || '';
   pProg.style.width = typeof emp.progress === 'number' ? `${Math.round(emp.progress * 100)}%` : '0%';
   pProg.style.background = STATE_CSS[emp.state] || '#F88603';
